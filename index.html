@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Rifa CONNECT CAMP 2027 — ADVEC Maceió</title>
+<meta name="description" content="Concorra a R$ 500 no Pix! Escolha seus números de 01 a 100. Sorteio 16/01/2027. Departamento de Jovens CONNECT — ADVEC Maceió." />
+<meta property="og:title" content="CONNECT CAMP 2027 — Rifa de R$ 500 no Pix" />
+<meta property="og:description" content="Escolha seus números (R$ 10 cada). Sorteio em 16/01/2027. Até sermos Um!" />
+<meta property="og:type" content="website" />
+<meta name="theme-color" content="#8C2F14" />
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Dancing+Script:wght@700&family=Poppins:wght@400;500;600;700;800&display=swap');
+  :root{
+    --rustDark:#4A190C; --rust:#8C2F14; --orange:#D65A1C; --orangeLight:#EE8B2E;
+    --cream:#F1E1A6; --navy:#14141C; --navyLight:#1F2130; --paper:#FBF7EF;
+  }
+  html,body{ height:100%; }
+  body{ background:var(--paper); font-family:'Poppins',sans-serif; margin:0; }
+  .headline{ font-family:'Bebas Neue',sans-serif; letter-spacing:0.04em; }
+  .flourish{ font-family:'Dancing Script',cursive; }
+  .header-gradient{ background:linear-gradient(160deg,var(--rustDark) 0%,var(--rust) 28%,var(--orange) 62%,var(--orangeLight) 100%); }
+  .gold-gradient{ background:linear-gradient(135deg,#F7D774 0%,#EE8B2E 100%); }
+  input:focus,select:focus,textarea:focus{ outline:none; border-color:var(--orange)!important; }
+  ::-webkit-scrollbar{ width:0; height:0; }
+  .field-input{ width:100%; margin-top:4px; margin-bottom:12px; padding:11px 12px; border-radius:12px; border:1px solid #EEE3CE; font-size:14px; background:#fff; }
+  .field-label{ font-size:12px; font-weight:600; color:#8A7A63; }
+  .num{
+    aspect-ratio:1/1; border-radius:12px; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center;
+    border:2px solid #EEE3CE; background:#fff; color:var(--navy); transition:transform .12s, box-shadow .12s; cursor:pointer; user-select:none; -webkit-tap-highlight-color:transparent;
+  }
+  .num:active{ transform:scale(.92); }
+  .num.sel{ background:linear-gradient(135deg,var(--orange),var(--orangeLight)); color:#fff; border-color:var(--rust); transform:scale(1.08); box-shadow:0 4px 12px rgba(214,90,28,.5); }
+  .num.res{ background:repeating-linear-gradient(45deg,#F6EBC3,#F6EBC3 5px,#EFDFA0 5px,#EFDFA0 10px); color:#A68A3C; border-color:#E6D28A; cursor:not-allowed; }
+  .num.pago{ background:var(--navy); color:#6B6B7B; border-color:var(--navy); cursor:not-allowed; text-decoration:line-through; }
+  .num.adm{ cursor:pointer; }
+  @keyframes pulseGlow{ 0%,100%{ box-shadow:0 0 0 0 rgba(238,139,46,.6);} 50%{ box-shadow:0 0 0 10px rgba(238,139,46,0);} }
+  .pulse{ animation:pulseGlow 1.8s infinite; }
+  @keyframes slideUp{ from{ transform:translateY(100%);} to{ transform:translateY(0);} }
+  .sheet{ animation:slideUp .25s ease-out; }
+  .role-badge{ display:inline-flex; align-items:center; gap:4px; font-size:10px; font-weight:700; padding:2px 8px; border-radius:999px; }
+</style>
+</head>
+<body>
+
+<div id="loading-screen" class="min-h-screen flex items-center justify-center">
+  <i data-lucide="loader-2" class="animate-spin" style="color:var(--orange)" width="28" height="28"></i>
+</div>
+<div id="root" class="hidden"></div>
+<div id="toast" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:100;max-width:90%;padding:10px 16px;border-radius:14px;font-size:13px;font-weight:600;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.3)"></div>
+
+<script>
+/* =========================================================
+   CONNECT CAMP 2027 — Rifa | ADVEC Maceió
+   Público: vê apenas o status dos números (sem nomes).
+   Admin: dados pessoais, validação de pagamento, Excel.
+   ========================================================= */
+const SUPABASE_URL = 'https://ugwuaaivfqsoryjdpyqy.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVnd3VhYWl2ZnFzb3J5amRweXF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2NTM3MDUsImV4cCI6MjExMzIyOTcwNX0.vRLWcpfcRRDOYpt0jg3T8643XcMtM3TpCA2FpRFDf1k';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const C = { rustDark:'#4A190C', rust:'#8C2F14', orange:'#D65A1C', orangeLight:'#EE8B2E', cream:'#F1E1A6', navy:'#14141C', navyLight:'#1F2130', paper:'#FBF7EF', border:'#EEE3CE' };
+const TOTAL = 100;
+
+const state = {
+  view:'public',            // public | login | admin
+  loading:false, loadError:'',
+  config:{ preco:10, premio:500, data_sorteio:'2027-01-16', horas_reserva:24, chave_pix:'', pix_nome:'ADVEC MACEIO', pix_cidade:'MACEIO', whatsapp_contato:'' },
+  numeros:{},               // n -> {status, compra_id}
+  selected:new Set(),
+  modal:null,               // form | success | numdetail
+  purchase:null,
+  submitting:false,
+  form:{ nome:'', whatsapp:'', email:'', indicado:'', lgpd:false },
+  // auth / admin
+  user:null, isAdmin:false, adminName:'', authMode:'login', authError:'', authBusy:false,
+  adminTab:'resumo', compras:[], filter:'todos', search:'', numDetail:null,
+};
+
+/* ---------------- helpers ---------------- */
+const pad2 = n => String(n).padStart(2,'0');
+const brl = v => Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const digits = s => String(s||'').replace(/\D/g,'');
+const esc = s => String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fmtPhone(s){ let d = digits(s); if(d.startsWith('55') && d.length>11) d=d.slice(2);
+  if(d.length===11) return `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`;
+  if(d.length===10) return `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`; return s; }
+function waLink(phone, text){ let d = digits(phone); if(d.length<=11) d='55'+d; return `https://wa.me/${d}${text?('?text='+encodeURIComponent(text)):''}`; }
+function todayMaceio(){ return new Date(Date.now()-3*3600*1000).toISOString().slice(0,10); }
+function daysToDraw(){ const a=new Date(state.config.data_sorteio+'T00:00:00Z'), b=new Date(todayMaceio()+'T00:00:00Z'); return Math.round((a-b)/86400000); }
+function salesClosed(){ return daysToDraw() <= 0; }
+function fmtDateBR(iso){ if(!iso) return ''; const [y,m,d]=iso.slice(0,10).split('-'); return `${d}/${m}/${y}`; }
+function fmtDT(iso){ if(!iso) return ''; return new Date(iso).toLocaleString('pt-BR',{timeZone:'America/Maceio',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
+function counts(){ let l=0,r=0,p=0; for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; if(s==='pago')p++; else if(s==='reservado')r++; else l++; } return {livre:l,reservado:r,pago:p}; }
+function toast(msg, ok=false){
+  const t=document.getElementById('toast'); t.textContent=msg; t.style.background= ok? '#2E7D4F' : C.rust; t.style.display='block';
+  clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.display='none', 4200);
+}
+async function copy(text, label){
+  try{ await navigator.clipboard.writeText(text); toast((label||'Texto')+' copiado!', true); }
+  catch(e){ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy'); toast((label||'Texto')+' copiado!', true);}catch(_){toast('Não foi possível copiar.');} ta.remove(); }
+}
+function errMsg(e){
+  const m = (e && (e.message||e.error_description)) || String(e);
+  if(/Failed to fetch|Load failed|NetworkError/i.test(m)) return 'Sem conexão com o servidor. Verifique a internet e tente de novo (abra no Safari/Chrome, fora do WhatsApp/Instagram).';
+  return m;
+}
+
+/* ---------------- Pix (BR Code estático) ---------------- */
+function crc16(str){ let crc=0xFFFF; for(let i=0;i<str.length;i++){ crc^=str.charCodeAt(i)<<8; for(let j=0;j<8;j++){ crc=(crc&0x8000)?((crc<<1)^0x1021):(crc<<1); crc&=0xFFFF; } } return crc.toString(16).toUpperCase().padStart(4,'0'); }
+const emv = (id,val) => id + String(val.length).padStart(2,'0') + val;
+function stripAccents(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 ]/g,'').toUpperCase(); }
+function pixPayload(key, name, city, amount, txid){
+  const gui = emv('00','br.gov.bcb.pix') + emv('01', key);
+  let p = emv('00','01') + emv('01','11') + emv('26',gui) + emv('52','0000') + emv('53','986');
+  if(amount>0) p += emv('54', Number(amount).toFixed(2));
+  p += emv('58','BR') + emv('59', stripAccents(name).slice(0,25)||'ADVEC') + emv('60', stripAccents(city).slice(0,15)||'MACEIO');
+  p += emv('62', emv('05', String(txid||'***').replace(/[^A-Za-z0-9]/g,'').slice(0,25)||'***'));
+  p += '6304'; return p + crc16(p);
+}
+
+/* ---------------- dados ---------------- */
+async function loadPublic(first){
+  try{
+    if(first) await sb.rpc('rifa_liberar_expiradas');
+    const [cfg, nums] = await Promise.all([
+      sb.from('rifa_config').select('chave,valor'),
+      sb.from('rifa_numeros').select('numero,status,compra_id')
+    ]);
+    if(cfg.error) throw cfg.error; if(nums.error) throw nums.error;
+    (cfg.data||[]).forEach(r => { state.config[r.chave] = ['preco','premio','horas_reserva'].includes(r.chave) ? Number(r.valor) : r.valor; });
+    state.numeros = {}; (nums.data||[]).forEach(r => state.numeros[r.numero] = r);
+    // remove da seleção números que ficaram indisponíveis
+    [...state.selected].forEach(n => { if(((state.numeros[n]||{}).status||'livre')!=='livre') state.selected.delete(n); });
+    state.loadError='';
+  }catch(e){ state.loadError = errMsg(e); }
+}
+async function loadCompras(){
+  const { data, error } = await sb.from('rifa_compras').select('*').order('created_at',{ascending:false});
+  if(error){ toast(errMsg(error)); return; }
+  state.compras = data||[];
+}
+function compraDoNumero(n){ const id=(state.numeros[n]||{}).compra_id; return state.compras.find(c=>c.id===id); }
+
+/* ---------------- auth ---------------- */
+async function resolveAdmin(){
+  state.isAdmin=false; if(!state.user) return;
+  const { data } = await sb.from('admins_connect').select('*').eq('id',state.user.id).maybeSingle();
+  if(data && data.active){ state.isAdmin=true; state.adminName=data.name; return; }
+  const { data: none } = await sb.rpc('no_admins_yet');
+  if(none===true){
+    const { error } = await sb.from('admins_connect').insert({ id:state.user.id, name:(state.user.email||'admin').split('@')[0], email:state.user.email });
+    if(!error){ state.isAdmin=true; state.adminName=(state.user.email||'').split('@')[0]; }
+  }
+}
+async function enterAdmin(){
+  await resolveAdmin();
+  if(!state.isAdmin){ state.authError='Esta conta não tem permissão de administrador.'; await sb.auth.signOut(); state.user=null; state.view='login'; render(); return; }
+  state.view='admin'; await Promise.all([loadCompras(), loadPublic(false)]); render();
+}
+
+/* ---------------- ações públicas ---------------- */
+function toggleNumber(n){
+  if(salesClosed()) return;
+  const s=(state.numeros[n]||{}).status||'livre'; if(s!=='livre') return;
+  state.selected.has(n)? state.selected.delete(n) : state.selected.add(n);
+  refreshPublicLive();
+}
+async function submitReserva(){
+  if(state.submitting) return;
+  const f=state.form;
+  if(f.nome.trim().length<5) return toast('Informe seu nome completo.');
+  const d=digits(f.whatsapp); if(d.length<10||d.length>13) return toast('Informe um WhatsApp válido com DDD.');
+  if(!f.lgpd) return toast('É preciso aceitar o uso dos dados para participar.');
+  state.submitting=true; setSubmitBtn();
+  const nums=[...state.selected].sort((a,b)=>a-b);
+  const { data, error } = await sb.rpc('rifa_reservar',{ p_nome:f.nome.trim(), p_whatsapp:d, p_email:f.email.trim()||null, p_indicado_por:f.indicado.trim()||null, p_numeros:nums, p_lgpd:true });
+  state.submitting=false;
+  if(error){ setSubmitBtn(); toast(errMsg(error)); await loadPublic(false); refreshPublicLive(); return; }
+  state.purchase = { ...data, nome:f.nome.trim() };
+  state.selected.clear(); state.modal='success';
+  await loadPublic(false); render();
+}
+function setSubmitBtn(){ const b=document.getElementById('submit-reserva'); if(!b) return; b.disabled=state.submitting; b.innerHTML = state.submitting? 'Reservando…' : 'Reservar meus números'; }
+
+/* ---------------- ações admin ---------------- */
+async function confirmarPagamento(id){
+  const c=state.compras.find(x=>x.id===id); if(!c) return;
+  if(!confirm(`Confirmar pagamento de ${brl(c.valor_total)} de ${c.nome_completo}?\nNúmeros: ${c.numeros.map(pad2).join(', ')}`)) return;
+  const { error } = await sb.rpc('rifa_confirmar_pagamento',{ p_compra:id });
+  if(error) return toast(errMsg(error));
+  toast('Pagamento confirmado!', true); await Promise.all([loadCompras(), loadPublic(false)]); render();
+}
+async function cancelarCompra(id){
+  const c=state.compras.find(x=>x.id===id); if(!c) return;
+  const motivo = prompt(`Cancelar a compra de ${c.nome_completo} e liberar os números ${c.numeros.map(pad2).join(', ')}?\n\nMotivo (opcional):`, '');
+  if(motivo===null) return;
+  const { error } = await sb.rpc('rifa_cancelar_compra',{ p_compra:id, p_motivo:motivo });
+  if(error) return toast(errMsg(error));
+  toast('Compra cancelada. Números liberados.', true); await Promise.all([loadCompras(), loadPublic(false)]); render();
+}
+async function salvarAjustes(){
+  const g = id => document.getElementById(id).value.trim();
+  const rows = [
+    ['preco', g('aj-preco').replace(',','.')], ['premio', g('aj-premio').replace(',','.')], ['data_sorteio', g('aj-data')],
+    ['horas_reserva', g('aj-horas')], ['chave_pix', g('aj-pix')], ['pix_nome', g('aj-pixnome')], ['pix_cidade', g('aj-pixcidade')],
+    ['whatsapp_contato', digits(g('aj-zap'))]
+  ];
+  if(!(Number(rows[0][1])>0)) return toast('Informe um valor por número válido.');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(rows[2][1])) return toast('Informe a data do sorteio.');
+  const { error } = await sb.from('rifa_config').upsert(rows.map(([chave,valor])=>({chave,valor:String(valor)})));
+  if(error) return toast(errMsg(error));
+  toast('Ajustes salvos!', true); await loadPublic(false); render();
+}
+function exportExcel(){
+  const cfg=state.config; const cp=state.compras;
+  const pagos=cp.filter(c=>c.status==='pago'), pend=cp.filter(c=>c.status==='pendente');
+  const ct=counts(); const arrec=pagos.reduce((s,c)=>s+Number(c.valor_total),0), receber=pend.reduce((s,c)=>s+Number(c.valor_total),0);
+  const resumo=[
+    ['CONNECT CAMP 2027 — Rifa ADVEC Maceió'],[],
+    ['Gerado em', fmtDT(new Date().toISOString())],['Data do sorteio', fmtDateBR(cfg.data_sorteio)],['Prêmio (Pix)', Number(cfg.premio)],['Valor por número', Number(cfg.preco)],[],
+    ['Números pagos', ct.pago],['Números reservados (aguardando pagamento)', ct.reservado],['Números livres', ct.livre],[],
+    ['Pessoas com pagamento confirmado', new Set(pagos.map(c=>digits(c.whatsapp))).size],['Compras pendentes', pend.length],[],
+    ['Arrecadado (confirmado)', arrec],['A receber (pendente)', receber],['Resultado após prêmio', arrec-Number(cfg.premio)]
+  ];
+  const st={pago:'Pago',pendente:'Pendente',cancelado:'Cancelado'};
+  const comp=[['Código','Nome completo','WhatsApp','E-mail','Indicado por','Números','Qtde','Valor (R$)','Status','Reservado em','Pago em','Validado por','Observação']]
+    .concat(cp.map(c=>[c.codigo,c.nome_completo,fmtPhone(c.whatsapp),c.email||'',c.indicado_por||'',c.numeros.map(pad2).join(', '),c.quantidade,Number(c.valor_total),st[c.status]||c.status,fmtDT(c.created_at),fmtDT(c.pago_em),c.validado_por||'',c.observacao||'']));
+  const nums=[['Número','Status','Comprador','WhatsApp','Código']];
+  for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; const c=compraDoNumero(n); nums.push([pad2(n), s==='pago'?'Pago':s==='reservado'?'Reservado':'Livre', c?c.nome_completo:'', c?fmtPhone(c.whatsapp):'', c?c.codigo:'']); }
+  const wb=XLSX.utils.book_new();
+  [['Resumo',resumo,[44,22]],['Compras',comp,[12,30,18,28,22,30,7,12,12,18,18,18,30]],['Números',nums,[9,12,30,18,12]]].forEach(([n,rows,w])=>{
+    const ws=XLSX.utils.aoa_to_sheet(rows); ws['!cols']=w.map(x=>({wch:x})); XLSX.utils.book_append_sheet(wb,ws,n);
+  });
+  XLSX.writeFile(wb, `rifa-connect-camp-2027-${todayMaceio()}.xlsx`);
+  toast('Excel gerado!', true);
+}
+
+/* ---------------- views: público ---------------- */
+function Hero(){
+  const cfg=state.config, closed=salesClosed(), dias=daysToDraw();
+  const cd = closed
+    ? `<span class="headline text-2xl" style="color:${C.cream}">VENDAS ENCERRADAS</span>`
+    : dias===1 ? `<span class="headline text-3xl" style="color:#fff">É AMANHÃ!</span>` : `<span class="headline text-3xl" style="color:#fff">FALTAM ${dias} DIAS</span>`;
+  return `
+  <header class="relative overflow-hidden px-5 pt-8 pb-10 header-gradient" style="border-radius:0 0 36px 36px">
+    <div class="absolute -right-2 bottom-3 opacity-15 select-none pointer-events-none flourish text-6xl" style="color:${C.cream}">Até sermos Um</div>
+    <div class="relative text-center">
+      <p class="text-[11px] tracking-[0.3em] uppercase" style="color:${C.cream}">Departamento de Jovens · ADVEC Maceió</p>
+      <h1 class="headline leading-none mt-2" style="font-size:64px;color:#fff;text-shadow:0 3px 0 rgba(0,0,0,.18)">CONNECT<br><span style="color:${C.cream}">CAMP 2027</span></h1>
+      <p class="flourish text-2xl mt-1" style="color:${C.cream}">Rifa solidária · Até sermos Um</p>
+
+      <div class="mx-auto mt-5 rounded-3xl p-5 pulse" style="background:${C.navy};max-width:340px;border:2px solid ${C.orangeLight}">
+        <p class="text-[11px] tracking-[0.25em] uppercase" style="color:${C.cream}">Concorra a</p>
+        <p class="headline leading-none" style="font-size:78px;color:${C.orangeLight}">${brl(cfg.premio).replace(',00','')}</p>
+        <p class="headline text-2xl tracking-widest" style="color:#fff">NO PIX 💸</p>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 mt-5 mx-auto" style="max-width:420px">
+        <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Cada número</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">${brl(cfg.preco).replace(',00','')}</p></div>
+        <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Sorteio</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">${fmtDateBR(cfg.data_sorteio).slice(0,5)}</p><p class="text-[10px] font-bold" style="color:${C.rust}">${fmtDateBR(cfg.data_sorteio).slice(6)}</p></div>
+        <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Números</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">01–100</p></div>
+      </div>
+      <div class="mt-4 inline-block rounded-full px-5 py-1.5" style="background:rgba(0,0,0,.28)">${cd}</div>
+    </div>
+  </header>`;
+}
+function ProgressBlock(){
+  const ct=counts(), taken=ct.pago+ct.reservado, pct=Math.round(taken/TOTAL*100);
+  const urgent = ct.livre>0 && ct.livre<=20;
+  return `
+  <div id="progress-block" class="rounded-3xl p-4 bg-white" style="border:1px solid ${C.border}">
+    <div class="flex items-end justify-between">
+      <p class="headline text-3xl leading-none" style="color:${C.rust}">${taken} <span class="text-lg" style="color:#8A7A63">de ${TOTAL} escolhidos</span></p>
+      <p class="text-xs font-bold" style="color:${C.orange}">${ct.livre} livres</p>
+    </div>
+    <div class="mt-2 h-3 rounded-full overflow-hidden" style="background:${C.border}"><div class="h-full rounded-full header-gradient" style="width:${pct}%"></div></div>
+    ${ct.livre===0 ? `<p class="mt-2 text-sm font-bold" style="color:${C.rust}">🎉 Todos os números foram escolhidos! Aguarde o sorteio.</p>` :
+      urgent ? `<p class="mt-2 text-sm font-bold" style="color:${C.orange}">🔥 Últimos números! Só restam ${ct.livre}.</p>` : ''}
+  </div>`;
+}
+function GridHTML(){
+  let h=''; const closed=salesClosed();
+  for(let n=1;n<=TOTAL;n++){
+    const s=(state.numeros[n]||{}).status||'livre';
+    const cls = s==='pago'?'pago': s==='reservado'?'res': state.selected.has(n)?'sel':'';
+    h+=`<button class="num ${cls}" data-n="${n}" ${(s!=='livre'||closed)?'disabled':''} aria-label="Número ${n}">${pad2(n)}</button>`;
+  }
+  return h;
+}
+function SelectionBar(){
+  const k=state.selected.size; if(!k || salesClosed()) return '';
+  const nums=[...state.selected].sort((a,b)=>a-b).map(pad2).join(' · ');
+  return `
+  <div id="sel-bar" class="fixed left-0 right-0 bottom-0 z-40 px-4 pb-4 pt-3" style="background:${C.navy};border-radius:24px 24px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.35)">
+    <div class="flex items-center justify-between gap-3 mx-auto" style="max-width:640px">
+      <div class="min-w-0">
+        <p class="text-[11px] uppercase tracking-widest" style="color:${C.cream}"><b>${k}</b> número${k>1?'s':''} · total</p>
+        <p class="headline text-3xl leading-none" style="color:${C.orangeLight}">${brl(k*state.config.preco)}</p>
+        <p class="text-[11px] truncate" style="color:#9A9AAB">${nums}</p>
+      </div>
+      <button id="open-form" class="shrink-0 rounded-2xl px-5 py-3 font-bold text-sm text-white header-gradient">Reservar →</button>
+    </div>
+  </div>`;
+}
+function PublicView(){
+  const cfg=state.config, closed=salesClosed();
+  const steps=[['🔢','Escolha seus números','Quantos quiser! Cada número tem um único dono.'],['📝','Preencha seus dados','Nome completo e WhatsApp, para contato do sorteio.'],['💸','Pague via Pix','Valor exato, pelo QR Code ou “copia e cola”.'],['✅','Envie o comprovante','Confirmamos e seu número fica garantido.']];
+  return `
+  <div class="min-h-screen" style="padding-bottom:${state.selected.size?'120px':'24px'}">
+    ${Hero()}
+    <main class="px-4 -mt-1 mx-auto" style="max-width:640px">
+      <div class="mt-5">${state.loadError ? `<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:#FDE8E0;color:${C.rust}">⚠️ ${esc(state.loadError)} <button id="retry-load" class="underline ml-1">Tentar de novo</button></div>`:''}
+        <div id="progress-wrap">${ProgressBlock()}</div></div>
+
+      <section class="mt-5">
+        <h2 class="headline text-3xl" style="color:${C.rustDark}">${closed?'NÚMEROS':'ESCOLHA SEUS NÚMEROS'}</h2>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold mt-1 mb-3" style="color:#6B5E4A">
+          <span class="flex items-center gap-1"><i class="inline-block w-3.5 h-3.5 rounded" style="background:#fff;border:2px solid ${C.border}"></i>Livre</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-3.5 h-3.5 rounded" style="background:${C.orange}"></i>Seu</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-3.5 h-3.5 rounded" style="background:#EFDFA0"></i>Aguardando Pix</span>
+          <span class="flex items-center gap-1"><i class="inline-block w-3.5 h-3.5 rounded" style="background:${C.navy}"></i>Vendido</span>
+        </div>
+        <div id="grid" class="grid grid-cols-5 sm:grid-cols-10 gap-2">${GridHTML()}</div>
+      </section>
+
+      <section class="mt-7 rounded-3xl p-5" style="background:${C.navy}">
+        <h2 class="headline text-3xl" style="color:${C.orangeLight}">COMO FUNCIONA</h2>
+        <div class="mt-2 space-y-3">
+          ${steps.map((s,i)=>`<div class="flex gap-3 items-start"><div class="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-lg" style="background:${C.orange}">${s[0]}</div><div><p class="text-sm font-bold" style="color:#fff">${i+1}. ${s[1]}</p><p class="text-xs" style="color:#B5B5C4">${s[2]}</p></div></div>`).join('')}
+        </div>
+      </section>
+
+      <section class="mt-5 rounded-3xl p-5" style="background:${C.cream};border:2px solid ${C.orangeLight}">
+        <h2 class="headline text-3xl flex items-center gap-2" style="color:${C.rust}">⚠️ IMPORTANTE</h2>
+        <ul class="mt-2 space-y-2 text-sm" style="color:${C.rustDark}">
+          <li>🎯 Seu número só está <b>garantido após a validação do pagamento</b>.</li>
+          <li>⏳ Reservas sem pagamento <b>voltam a ficar livres em ${cfg.horas_reserva}h</b>.</li>
+          <li>👤 <b>1 número = 1 pessoa.</b> Você pode comprar quantos quiser.</li>
+          <li>📅 Sorteio em <b>${fmtDateBR(cfg.data_sorteio)}</b>. Vendas encerram nesse dia.</li>
+          <li>💸 Prêmio de <b>${brl(cfg.premio)}</b> pago via Pix ao ganhador.</li>
+          <li>🔒 Seus dados ficam visíveis <b>somente à organização</b>.</li>
+        </ul>
+      </section>
+
+      <footer class="text-center mt-8 mb-4">
+        ${cfg.whatsapp_contato ? `<a href="${waLink(cfg.whatsapp_contato,'Olá! Tenho uma dúvida sobre a rifa do CONNECT CAMP 2027.')}" target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold text-white" style="background:#25A244">💬 Falar com a organização</a>`:''}
+        <p class="flourish text-2xl mt-4" style="color:${C.rust}">Até sermos Um</p>
+        <p class="text-[11px]" style="color:#8A7A63">Departamento de Jovens CONNECT · ADVEC Maceió</p>
+        <button id="go-login" class="text-[11px] mt-3 underline" style="color:#B8A98F">Acesso administrativo</button>
+      </footer>
+    </main>
+    <div id="sel-wrap">${SelectionBar()}</div>
+  </div>`;
+}
+function FormModal(){
+  const k=state.selected.size, nums=[...state.selected].sort((a,b)=>a-b);
+  const f=state.form;
+  return `
+  <div class="fixed inset-0 z-50 flex items-end sm:items-center justify-center" style="background:rgba(20,20,28,.7)">
+    <div class="sheet bg-white w-full overflow-y-auto" style="max-width:480px;max-height:92vh;border-radius:28px 28px 0 0">
+      <div class="header-gradient px-5 py-4 flex items-start justify-between" style="border-radius:28px 28px 0 0">
+        <div><p class="headline text-3xl leading-none" style="color:#fff">SEUS DADOS</p><p class="text-xs" style="color:${C.cream}">${k} número${k>1?'s':''}: ${nums.map(pad2).join(', ')}</p></div>
+        <button id="close-modal" class="p-2 rounded-full" style="background:rgba(0,0,0,.2)"><i data-lucide="x" width="16" height="16" style="color:#fff"></i></button>
+      </div>
+      <div class="p-5">
+        <div class="rounded-2xl p-3 mb-4 flex items-center justify-between" style="background:${C.cream}"><span class="text-sm font-semibold" style="color:${C.rustDark}">Total a pagar no Pix</span><span class="headline text-3xl" style="color:${C.rust}">${brl(k*state.config.preco)}</span></div>
+        <label class="field-label">Nome completo *</label><input id="f-nome" class="field-input" autocomplete="name" value="${esc(f.nome)}" placeholder="Seu nome e sobrenome" />
+        <label class="field-label">WhatsApp (com DDD) *</label><input id="f-zap" class="field-input" inputmode="tel" autocomplete="tel" value="${esc(f.whatsapp)}" placeholder="(82) 99999-9999" />
+        <label class="field-label">E-mail (opcional)</label><input id="f-email" type="email" class="field-input" autocomplete="email" value="${esc(f.email)}" placeholder="voce@email.com" />
+        <label class="field-label">Quem indicou? (opcional)</label><input id="f-ind" class="field-input" value="${esc(f.indicado)}" placeholder="Nome de quem te convidou" />
+        <label class="flex items-start gap-2 text-xs mb-4" style="color:#6B5E4A"><input id="f-lgpd" type="checkbox" ${f.lgpd?'checked':''} style="accent-color:${C.orange};width:18px;height:18px;margin-top:1px" />
+          <span>Autorizo o uso dos meus dados <b>apenas</b> para controle da rifa e contato sobre o sorteio (LGPD).</span></label>
+        <button id="submit-reserva" class="w-full rounded-2xl py-3.5 font-bold text-white header-gradient">Reservar meus números</button>
+        <p class="text-[11px] text-center mt-2" style="color:#8A7A63">Você verá o Pix na próxima tela. Reserva válida por ${state.config.horas_reserva}h.</p>
+      </div>
+    </div>
+  </div>`;
+}
+function SuccessModal(){
+  const p=state.purchase, cfg=state.config; const hasPix = !!(cfg.chave_pix||'').trim();
+  const payload = hasPix ? pixPayload(cfg.chave_pix.trim(), cfg.pix_nome, cfg.pix_cidade, p.valor_total, p.codigo) : '';
+  const msg = `Olá! Segue o comprovante da rifa CONNECT CAMP 2027.\nCódigo: ${p.codigo}\nNome: ${p.nome}\nNúmeros: ${p.numeros.map(pad2).join(', ')}\nValor: ${brl(p.valor_total)}`;
+  const contato = cfg.whatsapp_contato;
+  return `
+  <div class="fixed inset-0 z-50 flex items-end sm:items-center justify-center" style="background:rgba(20,20,28,.75)">
+    <div class="sheet bg-white w-full overflow-y-auto" style="max-width:480px;max-height:94vh;border-radius:28px 28px 0 0">
+      <div class="header-gradient px-5 py-5 text-center" style="border-radius:28px 28px 0 0">
+        <p class="text-3xl">🎉</p><p class="headline text-4xl leading-none" style="color:#fff">NÚMEROS RESERVADOS!</p>
+        <p class="text-xs mt-1" style="color:${C.cream}">Falta só o pagamento para garantir</p>
+      </div>
+      <div class="p-5">
+        <div class="rounded-2xl p-3 text-center" style="background:${C.cream}"><p class="text-[11px] uppercase font-semibold" style="color:${C.rust}">Seu código</p>
+          <p class="headline text-4xl" style="color:${C.rustDark}">${esc(p.codigo)}</p>
+          <div class="flex flex-wrap justify-center gap-1.5 mt-1">${p.numeros.map(n=>`<span class="headline text-xl px-3 rounded-lg text-white" style="background:${C.orange}">${pad2(n)}</span>`).join('')}</div></div>
+        <div class="rounded-2xl p-4 mt-3 text-center" style="background:${C.navy}">
+          <p class="text-[11px] uppercase tracking-widest" style="color:${C.cream}">Pague exatamente</p>
+          <p class="headline" style="font-size:52px;line-height:1;color:${C.orangeLight}">${brl(p.valor_total)}</p>
+          <p class="text-xs" style="color:#B5B5C4">⏳ Reserva expira em ${cfg.horas_reserva}h se não houver pagamento</p>
+        </div>
+        ${hasPix ? `
+        <div class="mt-3 text-center"><canvas id="pix-qr" class="mx-auto rounded-xl" style="max-width:220px"></canvas>
+          <p class="text-[11px] mt-1" style="color:#8A7A63">Recebedor: <b>${esc(cfg.pix_nome)}</b></p></div>
+        <button id="copy-payload" class="w-full mt-3 rounded-2xl py-3 font-bold text-sm text-white header-gradient">📋 Copiar Pix “copia e cola”</button>
+        <button id="copy-key" class="w-full mt-2 rounded-2xl py-2.5 font-semibold text-sm" style="background:${C.cream};color:${C.rustDark}">Copiar só a chave Pix</button>
+        <input type="hidden" id="pix-payload" value="${esc(payload)}" />`
+        : `<div class="rounded-2xl p-3 mt-3 text-sm font-semibold" style="background:#FDE8E0;color:${C.rust}">A chave Pix ainda não foi configurada. Chame a organização pelo WhatsApp para receber os dados de pagamento. Guarde seu código: ${esc(p.codigo)}.</div>`}
+        <a href="${contato? waLink(contato,msg) : 'https://wa.me/?text='+encodeURIComponent(msg)}" target="_blank" rel="noopener" class="block text-center w-full mt-3 rounded-2xl py-3 font-bold text-sm text-white" style="background:#25A244">💬 Enviar comprovante no WhatsApp</a>
+        <p class="text-[11px] text-center mt-2" style="color:#8A7A63">Após o pagamento, envie o comprovante com seu código. Seu número é garantido quando a organização validar.</p>
+        <button id="close-modal" class="w-full mt-3 rounded-2xl py-2.5 text-sm font-semibold" style="border:1px solid ${C.border};color:${C.rust}">Fechar</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ---------------- views: login ---------------- */
+function LoginView(){
+  const boot = state.authMode==='bootstrap';
+  return `
+  <div class="min-h-screen flex flex-col">
+    <header class="header-gradient px-5 pt-10 pb-12 text-center" style="border-radius:0 0 36px 36px">
+      <p class="text-[11px] tracking-[0.3em] uppercase" style="color:${C.cream}">Acesso administrativo</p>
+      <h1 class="headline text-5xl leading-none mt-1" style="color:#fff">RIFA <span style="color:${C.cream}">CONNECT CAMP</span></h1>
+    </header>
+    <div class="px-5 -mt-6 mx-auto w-full" style="max-width:420px">
+      <div class="bg-white rounded-3xl p-5" style="border:1px solid ${C.border};box-shadow:0 10px 30px rgba(74,25,12,.12)">
+        <h2 class="headline text-3xl" style="color:${C.rust}">${boot?'CRIAR 1º ADMINISTRADOR':'ENTRAR'}</h2>
+        ${state.authError?`<div class="rounded-xl p-2.5 mb-3 text-xs font-semibold" style="background:#FDE8E0;color:${C.rust}">${esc(state.authError)}</div>`:''}
+        <label class="field-label">E-mail</label><input id="l-email" type="email" class="field-input" autocomplete="username" />
+        <label class="field-label">Senha</label><input id="l-pass" type="password" class="field-input" autocomplete="${boot?'new-password':'current-password'}" />
+        <button id="l-btn" class="w-full rounded-2xl py-3 font-bold text-white header-gradient" ${state.authBusy?'disabled':''}>${state.authBusy?'Aguarde…':(boot?'Criar conta de administrador':'Entrar')}</button>
+        <button id="l-toggle" class="w-full text-center text-xs mt-3" style="color:${C.rust}">${boot?'Já tenho conta · entrar':'Primeiro acesso? Criar administrador'}</button>
+        <button id="l-back" class="w-full text-center text-xs mt-3" style="color:#8A7A63">← Voltar à rifa</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ---------------- views: admin ---------------- */
+function statusBadge(s){
+  const m={pago:['Pago','#2E7D4F'],pendente:['Pendente',C.orange],cancelado:['Cancelado','#8A7A63']}[s]||[s,'#888'];
+  return `<span class="role-badge text-white" style="background:${m[1]}">${m[0]}</span>`;
+}
+function AdminView(){
+  const tabs=[['resumo','layout-dashboard','Resumo'],['compras','receipt','Compras'],['numeros','hash','Números'],['ajustes','settings','Ajustes']];
+  const pend=state.compras.filter(c=>c.status==='pendente').length;
+  let body='';
+  if(state.adminTab==='resumo') body=AdminResumo();
+  else if(state.adminTab==='compras') body=AdminCompras();
+  else if(state.adminTab==='numeros') body=AdminNumeros();
+  else body=AdminAjustes();
+  return `
+  <div class="min-h-screen" style="padding-bottom:90px">
+    <header class="header-gradient px-5 pt-6 pb-5 relative overflow-hidden">
+      <div class="flex items-start justify-between relative">
+        <div><p class="text-[11px] tracking-[0.3em] uppercase" style="color:${C.cream}">Painel · Rifa CONNECT CAMP 2027</p>
+          <h1 class="headline text-4xl leading-none mt-1" style="color:#fff">ADMINISTRAÇÃO</h1>
+          <span class="role-badge mt-1" style="background:${C.cream};color:${C.rustDark}">🔑 MASTER · ${esc(state.adminName)}</span></div>
+        <div class="flex gap-2"><button id="go-public" class="p-2 rounded-full" style="background:rgba(0,0,0,.2)" title="Ver site"><i data-lucide="eye" width="16" height="16" style="color:#fff"></i></button>
+        <button id="logout" class="p-2 rounded-full" style="background:rgba(0,0,0,.2)" title="Sair"><i data-lucide="log-out" width="16" height="16" style="color:#fff"></i></button></div>
+      </div>
+    </header>
+    <main class="px-4 py-4 mx-auto" style="max-width:720px">${body}</main>
+    <nav class="fixed bottom-0 left-0 right-0 z-40 flex" style="background:${C.navy}">
+      ${tabs.map(t=>`<button data-tab="${t[0]}" class="flex-1 py-3 flex flex-col items-center gap-0.5 relative" style="color:${state.adminTab===t[0]?C.orangeLight:'#8888A0'}"><i data-lucide="${t[1]}" width="20" height="20"></i><span class="text-[10px] font-semibold">${t[2]}</span>${t[0]==='compras'&&pend?`<span class="absolute top-1.5 right-[28%] text-[9px] font-bold text-white rounded-full px-1.5" style="background:${C.orange}">${pend}</span>`:''}</button>`).join('')}
+    </nav>
+  </div>`;
+}
+function stat(label,val,sub,dark){
+  return `<div class="rounded-2xl p-3 ${dark?'':'bg-white'}" style="${dark?`background:${C.navy}`:`border:1px solid ${C.border}`}"><p class="text-[10px] uppercase font-semibold" style="color:${dark?C.cream:'#8A7A63'}">${label}</p><p class="headline text-3xl leading-none" style="color:${dark?C.orangeLight:C.rust}">${val}</p>${sub?`<p class="text-[10px]" style="color:${dark?'#9A9AAB':'#8A7A63'}">${sub}</p>`:''}</div>`;
+}
+function AdminResumo(){
+  const cp=state.compras, pagos=cp.filter(c=>c.status==='pago'), pend=cp.filter(c=>c.status==='pendente'), ct=counts(), cfg=state.config;
+  const arrec=pagos.reduce((s,c)=>s+Number(c.valor_total),0), rec=pend.reduce((s,c)=>s+Number(c.valor_total),0);
+  const pessoasPagas=new Set(pagos.map(c=>digits(c.whatsapp))).size;
+  const pessoasPend=new Set(pend.map(c=>digits(c.whatsapp))).size;
+  const res=arrec-Number(cfg.premio);
+  const antigas=[...pend].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)).slice(0,4);
+  return `
+  <div class="grid grid-cols-2 gap-2">
+    ${stat('Arrecadado',brl(arrec),`${pagos.length} compra(s) paga(s)`,true)}
+    ${stat('A receber',brl(rec),`${pend.length} pendente(s)`)}
+    ${stat('Números pagos',ct.pago,`de ${TOTAL}`)}
+    ${stat('Reservados',ct.reservado,'aguardando Pix')}
+    ${stat('Livres',ct.livre,'disponíveis')}
+    ${stat('Pessoas',pessoasPagas,`${pessoasPend} com pagamento pendente`)}
+  </div>
+  <div class="rounded-2xl p-4 mt-3" style="background:${C.cream}"><p class="text-[11px] uppercase font-semibold" style="color:${C.rust}">Resultado após prêmio de ${brl(cfg.premio)}</p>
+    <p class="headline text-4xl" style="color:${res>=0?'#2E7D4F':C.rust}">${brl(res)}</p>
+    <p class="text-[11px]" style="color:${C.rustDark}">Meta para cobrir o prêmio: ${Math.ceil(cfg.premio/cfg.preco)} números pagos.</p></div>
+  <button id="export-xlsx" class="w-full mt-3 rounded-2xl py-3 font-bold text-white header-gradient flex items-center justify-center gap-2"><i data-lucide="file-spreadsheet" width="18" height="18"></i> Exportar tudo em Excel</button>
+  <h3 class="headline text-2xl mt-5" style="color:${C.rustDark}">PENDENTES MAIS ANTIGAS</h3>
+  ${antigas.length? antigas.map(c=>CompraCard(c)).join('') : `<p class="text-sm mt-2" style="color:#8A7A63">Nenhum pagamento pendente. 🎉</p>`}`;
+}
+function CompraCard(c){
+  const exp = c.status==='pendente' ? new Date(new Date(c.created_at).getTime()+state.config.horas_reserva*3600e3) : null;
+  const horas = exp? Math.round((exp-Date.now())/3600e3) : null;
+  return `
+  <div class="bg-white rounded-2xl p-4 mt-2" style="border:1px solid ${C.border}">
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0"><p class="font-bold text-sm truncate" style="color:${C.navy}">${esc(c.nome_completo)}</p>
+        <p class="text-xs" style="color:#8A7A63">${esc(c.codigo)} · ${fmtPhone(c.whatsapp)}${c.email?' · '+esc(c.email):''}</p>
+        ${c.indicado_por?`<p class="text-xs" style="color:#8A7A63">Indicação: ${esc(c.indicado_por)}</p>`:''}</div>
+      ${statusBadge(c.status)}
+    </div>
+    <div class="flex flex-wrap gap-1 mt-2">${c.numeros.map(n=>`<span class="headline text-lg px-2 rounded-md text-white" style="background:${c.status==='pago'?C.navy:c.status==='cancelado'?'#B5A88F':C.orange}">${pad2(n)}</span>`).join('')}</div>
+    <div class="flex items-center justify-between mt-2"><p class="headline text-2xl" style="color:${C.rust}">${brl(c.valor_total)}</p>
+      <p class="text-[11px] text-right" style="color:#8A7A63">${fmtDT(c.created_at)}${c.pago_em?`<br>Pago: ${fmtDT(c.pago_em)}${c.validado_por?' · '+esc(c.validado_por):''}`:''}${horas!==null?`<br><b style="color:${horas<=3?C.rust:C.orange}">${horas>0?`expira em ~${horas}h`:'expira em breve'}</b>`:''}</p></div>
+    ${c.observacao?`<p class="text-[11px] mt-1" style="color:#8A7A63">📝 ${esc(c.observacao)}</p>`:''}
+    <div class="flex gap-2 mt-3">
+      ${c.status!=='pago'?`<button data-confirm="${c.id}" class="flex-1 rounded-xl py-2 text-xs font-bold text-white" style="background:#2E7D4F">✔ Confirmar pagamento</button>`:''}
+      <a href="${waLink(c.whatsapp, `Olá, ${c.nome_completo.split(' ')[0]}! Aqui é da organização do CONNECT CAMP 2027. Sobre sua rifa (${c.codigo}), números ${c.numeros.map(pad2).join(', ')}.`)}" target="_blank" rel="noopener" class="rounded-xl py-2 px-3 text-xs font-bold text-white" style="background:#25A244">WhatsApp</a>
+      ${c.status!=='cancelado'?`<button data-cancel="${c.id}" class="rounded-xl py-2 px-3 text-xs font-bold" style="background:#FDE8E0;color:${C.rust}">Cancelar</button>`:''}
+    </div>
+  </div>`;
+}
+function filteredCompras(){
+  const q=state.search.trim().toLowerCase(), qd=digits(q);
+  return state.compras.filter(c=>{
+    if(state.filter!=='todos' && c.status!==state.filter) return false;
+    if(!q) return true;
+    return c.nome_completo.toLowerCase().includes(q) || c.codigo.toLowerCase().includes(q) || (qd && digits(c.whatsapp).includes(qd)) || (qd && c.numeros.some(n=>String(n)===String(Number(qd))));
+  });
+}
+function AdminCompras(){
+  const chips=[['todos','Todos'],['pendente','Pendentes'],['pago','Pagos'],['cancelado','Cancelados']];
+  const cnt=k=>k==='todos'?state.compras.length:state.compras.filter(c=>c.status===k).length;
+  return `
+  <input id="search" class="field-input" style="margin-bottom:8px" placeholder="Buscar por nome, código, telefone ou número" value="${esc(state.search)}" />
+  <div class="flex gap-2 overflow-x-auto pb-1">${chips.map(c=>`<button data-filter="${c[0]}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold" style="${state.filter===c[0]?`background:${C.orange};color:#fff`:`background:#fff;border:1px solid ${C.border};color:${C.rust}`}">${c[1]} (${cnt(c[0])})</button>`).join('')}</div>
+  <div id="compras-list">${comprasListHTML()}</div>`;
+}
+function comprasListHTML(){ const l=filteredCompras(); return l.length? l.map(CompraCard).join('') : `<p class="text-sm mt-4 text-center" style="color:#8A7A63">Nenhuma compra encontrada.</p>`; }
+function AdminNumeros(){
+  let g=''; for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; g+=`<button class="num adm ${s==='pago'?'pago':s==='reservado'?'res':''}" style="${s==='pago'?'text-decoration:none;color:#fff;cursor:pointer':s==='reservado'?'cursor:pointer':''}" data-adm-n="${n}">${pad2(n)}</button>`; }
+  const d=state.numDetail, c=d? compraDoNumero(d):null;
+  return `<p class="text-xs mb-2" style="color:#8A7A63">Toque em um número para ver quem comprou.</p><div class="grid grid-cols-5 sm:grid-cols-10 gap-2">${g}</div>
+  ${d?`<div class="rounded-2xl p-4 mt-4 bg-white" style="border:2px solid ${C.orange}"><p class="headline text-3xl" style="color:${C.rust}">Nº ${pad2(d)}</p>${c?`<p class="font-bold text-sm">${esc(c.nome_completo)} ${statusBadge(c.status)}</p><p class="text-xs" style="color:#8A7A63">${esc(c.codigo)} · ${fmtPhone(c.whatsapp)}</p>`:`<p class="text-sm" style="color:#2E7D4F;font-weight:600">Livre</p>`}</div>`:''}`;
+}
+function AdminAjustes(){
+  const c=state.config;
+  return `
+  <div class="bg-white rounded-3xl p-4" style="border:1px solid ${C.border}">
+    <h3 class="headline text-2xl" style="color:${C.rust}">REGRAS DA RIFA</h3>
+    <div class="grid grid-cols-2 gap-x-3">
+      <div><label class="field-label">Valor por número (R$)</label><input id="aj-preco" class="field-input" inputmode="decimal" value="${c.preco}" /></div>
+      <div><label class="field-label">Prêmio (R$)</label><input id="aj-premio" class="field-input" inputmode="decimal" value="${c.premio}" /></div>
+      <div><label class="field-label">Data do sorteio</label><input id="aj-data" type="date" class="field-input" value="${c.data_sorteio}" /></div>
+      <div><label class="field-label">Reserva expira em (horas)</label><input id="aj-horas" class="field-input" inputmode="numeric" value="${c.horas_reserva}" /></div>
+    </div>
+    <h3 class="headline text-2xl mt-2" style="color:${C.rust}">RECEBIMENTO PIX</h3>
+    <label class="field-label">Chave Pix</label><input id="aj-pix" class="field-input" style="margin-bottom:2px" value="${esc(c.chave_pix)}" placeholder="CPF, CNPJ, e-mail, aleatória ou +5582999999999" />
+    <p class="text-[11px] mb-3" style="color:#8A7A63">Celular: use o formato +55DDDNÚMERO (ex.: +5582999999999).</p>
+    <div class="grid grid-cols-2 gap-x-3">
+      <div><label class="field-label">Nome do recebedor</label><input id="aj-pixnome" class="field-input" maxlength="25" value="${esc(c.pix_nome)}" /></div>
+      <div><label class="field-label">Cidade</label><input id="aj-pixcidade" class="field-input" maxlength="15" value="${esc(c.pix_cidade)}" /></div>
+    </div>
+    <label class="field-label">WhatsApp de contato da organização</label><input id="aj-zap" class="field-input" inputmode="tel" value="${esc(c.whatsapp_contato)}" placeholder="(82) 99999-9999" />
+    <button id="save-aj" class="w-full rounded-2xl py-3 font-bold text-white header-gradient">Salvar ajustes</button>
+  </div>
+  <button id="export-xlsx" class="w-full mt-3 rounded-2xl py-3 font-bold flex items-center justify-center gap-2" style="background:${C.cream};color:${C.rustDark}"><i data-lucide="file-spreadsheet" width="18" height="18"></i> Exportar Excel</button>
+  <p class="text-[11px] text-center mt-3" style="color:#8A7A63">Dica de segurança: após criar sua conta de administrador, desative novos cadastros em Supabase → Authentication → Sign In / Providers.</p>`;
+}
+
+/* ---------------- render ---------------- */
+function render(){
+  const root=document.getElementById('root'); const y=window.scrollY;
+  let html='';
+  if(state.view==='login') html=LoginView();
+  else if(state.view==='admin') html=AdminView();
+  else html=PublicView() + (state.modal==='form'?FormModal(): state.modal==='success'?SuccessModal():'');
+  root.innerHTML=html;
+  document.getElementById('loading-screen').classList.add('hidden'); root.classList.remove('hidden');
+  if(window.lucide) lucide.createIcons();
+  bind(); window.scrollTo(0,y);
+  if(state.view==='public' && state.modal==='success') drawQR();
+}
+function drawQR(){
+  const cv=document.getElementById('pix-qr'), pl=document.getElementById('pix-payload'); if(!cv||!pl||!window.QRCode) return;
+  QRCode.toCanvas(cv, pl.value, { width:220, margin:1, color:{dark:'#14141C',light:'#ffffff'} }, ()=>{});
+}
+function refreshPublicLive(){
+  if(state.view!=='public') return;
+  const g=document.getElementById('grid'); if(!g){ return; }
+  g.innerHTML=GridHTML(); bindGrid();
+  document.getElementById('progress-wrap').innerHTML=ProgressBlock();
+  document.getElementById('sel-wrap').innerHTML=SelectionBar();
+  const o=document.getElementById('open-form'); if(o) o.onclick=openForm;
+  const root=document.getElementById('root'); if(root.firstElementChild) root.firstElementChild.style.paddingBottom = state.selected.size?'120px':'24px';
+}
+function bindGrid(){ document.querySelectorAll('#grid .num').forEach(b=>b.onclick=()=>toggleNumber(Number(b.dataset.n))); }
+function openForm(){ if(!state.selected.size) return; state.modal='form'; render(); }
+function readForm(){ const v=id=>{const e=document.getElementById(id); return e?e.value:'';}; state.form.nome=v('f-nome'); state.form.whatsapp=v('f-zap'); state.form.email=v('f-email'); state.form.indicado=v('f-ind'); const l=document.getElementById('f-lgpd'); if(l) state.form.lgpd=l.checked; }
+function bind(){
+  const $=id=>document.getElementById(id);
+  const on=(id,fn)=>{ const e=$(id); if(e) e.addEventListener('click',fn); };
+  if(state.view==='public'){
+    bindGrid(); on('open-form',openForm);
+    on('go-login',()=>{ if(state.isAdmin){ state.view='admin'; loadCompras().then(render); return; } state.view='login'; state.authError=''; render(); });
+    on('retry-load',async()=>{ await loadPublic(false); render(); });
+    on('close-modal',()=>{ readForm(); state.modal=null; render(); });
+    on('submit-reserva',()=>{ readForm(); submitReserva(); });
+    on('copy-payload',()=>copy($('pix-payload').value,'Pix copia e cola'));
+    on('copy-key',()=>copy(state.config.chave_pix,'Chave Pix'));
+  }
+  if(state.view==='login'){
+    on('l-back',()=>{ state.view='public'; render(); });
+    on('l-toggle',()=>{ state.authMode = state.authMode==='bootstrap'?'login':'bootstrap'; state.authError=''; render(); });
+    on('l-btn',async()=>{
+      const email=$('l-email').value.trim(), pass=$('l-pass').value; if(!email||!pass) return;
+      state.authBusy=true; state.authError=''; render();
+      try{
+        if(state.authMode==='bootstrap'){
+          const { data:none } = await sb.rpc('no_admins_yet');
+          if(none===false) throw new Error('Já existe administrador. Use “Entrar”.');
+          const { data, error } = await sb.auth.signUp({ email, password:pass }); if(error) throw error;
+          if(!data.session) throw new Error('Confirme o e-mail recebido e depois entre (ou desative “Confirm email” no Supabase Auth).');
+          state.user=data.user;
+        }else{
+          const { data, error } = await sb.auth.signInWithPassword({ email, password:pass });
+          if(error) throw new Error(/Invalid login/i.test(error.message)?'E-mail ou senha incorretos.':error.message);
+          state.user=data.user;
+        }
+        state.authBusy=false; await enterAdmin();
+      }catch(e){ state.authBusy=false; state.authError=errMsg(e); render(); }
+    });
+  }
+  if(state.view==='admin'){
+    on('logout',async()=>{ await sb.auth.signOut(); state.user=null; state.isAdmin=false; state.compras=[]; state.view='public'; render(); });
+    on('go-public',()=>{ state.view='public'; render(); });
+    document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ state.adminTab=b.dataset.tab; render(); });
+    document.querySelectorAll('[data-confirm]').forEach(b=>b.onclick=()=>confirmarPagamento(b.dataset.confirm));
+    document.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>cancelarCompra(b.dataset.cancel));
+    document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{ state.filter=b.dataset.filter; render(); });
+    document.querySelectorAll('[data-adm-n]').forEach(b=>b.onclick=()=>{ state.numDetail=Number(b.dataset.admN); render(); });
+    on('export-xlsx',exportExcel); on('save-aj',salvarAjustes);
+    const s=$('search'); if(s) s.oninput=()=>{ state.search=s.value; const l=$('compras-list'); l.innerHTML=comprasListHTML(); bindAdminList(); if(window.lucide) lucide.createIcons(); };
+  }
+}
+function bindAdminList(){
+  document.querySelectorAll('#compras-list [data-confirm]').forEach(b=>b.onclick=()=>confirmarPagamento(b.dataset.confirm));
+  document.querySelectorAll('#compras-list [data-cancel]').forEach(b=>b.onclick=()=>cancelarCompra(b.dataset.cancel));
+}
+
+/* ---------------- boot + tempo real ---------------- */
+async function livePoll(){
+  if(document.hidden) return;
+  if(state.view==='public' && state.modal!=='form'){ await loadPublic(false); refreshPublicLive(); }
+  else if(state.view==='admin'){
+    const ae=document.activeElement; if(ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return;
+    await Promise.all([loadCompras(), loadPublic(false)]); render();
+  }
+}
+(async function init(){
+  try{
+    const { data } = await sb.auth.getSession();
+    await loadPublic(true);
+    if(data.session){ state.user=data.session.user; await resolveAdmin(); if(state.isAdmin){ await loadCompras(); state.view='admin'; } }
+    render();
+  }catch(e){ state.loadError=errMsg(e); render(); }
+  try{ sb.channel('rifa-live').on('postgres_changes',{event:'*',schema:'public',table:'rifa_numeros'},()=>livePoll()).subscribe(); }catch(e){}
+  setInterval(livePoll, 30000);
+  document.addEventListener('visibilitychange',()=>{ if(!document.hidden) livePoll(); });
+})();
+</script>
+</body>
+</html>
