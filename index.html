@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Rifa CONNECT CAMP 2027 — ADVEC Maceió</title>
-<meta name="description" content="Concorra a R$ 500 no Pix! Escolha seus números de 01 a 100. Sorteio 16/01/2027. Departamento de Jovens CONNECT — ADVEC Maceió." />
+<meta name="description" content="Concorra a R$ 500 no Pix! Escolha seus números de 01 a 300. Sorteio 16/01/2027. Departamento de Jovens CONNECT — ADVEC Maceió." />
 <meta property="og:title" content="CONNECT CAMP 2027 — Rifa de R$ 500 no Pix" />
 <meta property="og:description" content="Escolha seus números (R$ 10 cada). Sorteio em 16/01/2027. Até sermos Um!" />
 <meta property="og:type" content="website" />
@@ -66,7 +66,7 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const C = { rustDark:'#4A190C', rust:'#8C2F14', orange:'#D65A1C', orangeLight:'#EE8B2E', cream:'#F1E1A6', navy:'#14141C', navyLight:'#1F2130', paper:'#FBF7EF', border:'#EEE3CE' };
-const TOTAL = 100;
+const TOTAL = 300;
 
 const state = {
   view:'public',            // public | login | admin
@@ -80,7 +80,7 @@ const state = {
   form:{ nome:'', whatsapp:'', email:'', indicado:'', lgpd:false },
   // auth / admin
   user:null, isAdmin:false, adminName:'', authMode:'login', authError:'', authBusy:false,
-  adminTab:'resumo', compras:[], filter:'todos', search:'', numDetail:null,
+  adminTab:'resumo', indicadores:[], indFilter:'', compras:[], filter:'todos', search:'', numDetail:null,
 };
 
 /* ---------------- helpers ---------------- */
@@ -129,11 +129,13 @@ function pixPayload(key, name, city, amount, txid){
 async function loadPublic(first){
   try{
     if(first) await sb.rpc('rifa_liberar_expiradas');
-    const [cfg, nums] = await Promise.all([
+    const [cfg, nums, inds] = await Promise.all([
       sb.from('rifa_config').select('chave,valor'),
-      sb.from('rifa_numeros').select('numero,status,compra_id')
+      sb.from('rifa_numeros').select('numero,status,compra_id').order('numero').range(0,999),
+      sb.from('rifa_indicadores').select('id,nome,ativo').order('nome')
     ]);
-    if(cfg.error) throw cfg.error; if(nums.error) throw nums.error;
+    if(cfg.error) throw cfg.error; if(nums.error) throw nums.error; if(inds.error) throw inds.error;
+    state.indicadores = inds.data||[];
     (cfg.data||[]).forEach(r => { state.config[r.chave] = ['preco','premio','horas_reserva'].includes(r.chave) ? Number(r.valor) : r.valor; });
     state.numeros = {}; (nums.data||[]).forEach(r => state.numeros[r.numero] = r);
     // remove da seleção números que ficaram indisponíveis
@@ -177,10 +179,11 @@ async function submitReserva(){
   const f=state.form;
   if(f.nome.trim().length<5) return toast('Informe seu nome completo.');
   const d=digits(f.whatsapp); if(d.length<10||d.length>13) return toast('Informe um WhatsApp válido com DDD.');
+  if(!f.indicado) return toast('Selecione quem indicou você.');
   if(!f.lgpd) return toast('É preciso aceitar o uso dos dados para participar.');
   state.submitting=true; setSubmitBtn();
   const nums=[...state.selected].sort((a,b)=>a-b);
-  const { data, error } = await sb.rpc('rifa_reservar',{ p_nome:f.nome.trim(), p_whatsapp:d, p_email:f.email.trim()||null, p_indicado_por:f.indicado.trim()||null, p_numeros:nums, p_lgpd:true });
+  const { data, error } = await sb.rpc('rifa_reservar',{ p_nome:f.nome.trim(), p_whatsapp:d, p_email:f.email.trim()||null, p_indicado_por:f.indicado, p_numeros:nums, p_lgpd:true });
   state.submitting=false;
   if(error){ setSubmitBtn(); toast(errMsg(error)); await loadPublic(false); refreshPublicLive(); return; }
   state.purchase = { ...data, nome:f.nome.trim() };
@@ -219,23 +222,55 @@ async function salvarAjustes(){
   toast('Ajustes salvos!', true); await loadPublic(false); render();
 }
 function exportExcel(){
-  const cfg=state.config; const cp=state.compras;
+  const cfg=state.config, cp=state.compras;
+  const st={pago:'Pago',pendente:'Pendente',cancelado:'Cancelado'};
   const pagos=cp.filter(c=>c.status==='pago'), pend=cp.filter(c=>c.status==='pendente');
-  const ct=counts(); const arrec=pagos.reduce((s,c)=>s+Number(c.valor_total),0), receber=pend.reduce((s,c)=>s+Number(c.valor_total),0);
+  const ct=counts();
+  const arrec=pagos.reduce((x,c)=>x+Number(c.valor_total),0), receber=pend.reduce((x,c)=>x+Number(c.valor_total),0);
+  const nl=arr=>arr.slice().sort((a,b)=>a-b).map(pad2).join(', ');
+  const ind=c=>c.indicado_por||'(sem indicador)';
   const resumo=[
     ['CONNECT CAMP 2027 — Rifa ADVEC Maceió'],[],
-    ['Gerado em', fmtDT(new Date().toISOString())],['Data do sorteio', fmtDateBR(cfg.data_sorteio)],['Prêmio (Pix)', Number(cfg.premio)],['Valor por número', Number(cfg.preco)],[],
+    ['Gerado em', fmtDT(new Date().toISOString())],['Data do sorteio', fmtDateBR(cfg.data_sorteio)],['Prêmio (Pix)', Number(cfg.premio)],['Valor por número', Number(cfg.preco)],['Total de números', TOTAL],[],
     ['Números pagos', ct.pago],['Números reservados (aguardando pagamento)', ct.reservado],['Números livres', ct.livre],[],
     ['Pessoas com pagamento confirmado', new Set(pagos.map(c=>digits(c.whatsapp))).size],['Compras pendentes', pend.length],[],
     ['Arrecadado (confirmado)', arrec],['A receber (pendente)', receber],['Resultado após prêmio', arrec-Number(cfg.premio)]
   ];
-  const st={pago:'Pago',pendente:'Pendente',cancelado:'Cancelado'};
-  const comp=[['Código','Nome completo','WhatsApp','E-mail','Indicado por','Números','Qtde','Valor (R$)','Status','Reservado em','Pago em','Validado por','Observação']]
-    .concat(cp.map(c=>[c.codigo,c.nome_completo,fmtPhone(c.whatsapp),c.email||'',c.indicado_por||'',c.numeros.map(pad2).join(', '),c.quantidade,Number(c.valor_total),st[c.status]||c.status,fmtDT(c.created_at),fmtDT(c.pago_em),c.validado_por||'',c.observacao||'']));
-  const nums=[['Número','Status','Comprador','WhatsApp','Código']];
-  for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; const c=compraDoNumero(n); nums.push([pad2(n), s==='pago'?'Pago':s==='reservado'?'Reservado':'Livre', c?c.nome_completo:'', c?fmtPhone(c.whatsapp):'', c?c.codigo:'']); }
+  // Por indicador (base do sorteio: números PAGOS)
+  const gi={};
+  state.indicadores.forEach(i=>{ gi[i.nome.trim().toLowerCase()]={nome:i.nome,pessoas:new Set(),np:[],nq:[],vp:0,vq:0}; });
+  cp.filter(c=>c.status!=='cancelado').forEach(c=>{
+    const k=ind(c).trim().toLowerCase(); if(!gi[k]) gi[k]={nome:ind(c),pessoas:new Set(),np:[],nq:[],vp:0,vq:0};
+    const g=gi[k]; g.pessoas.add(digits(c.whatsapp));
+    if(c.status==='pago'){ g.np.push(...c.numeros); g.vp+=Number(c.valor_total); } else { g.nq.push(...c.numeros); g.vq+=Number(c.valor_total); }
+  });
+  const gl=Object.values(gi).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
+  const porInd=[['Indicador','Compradores','Qtde números pagos','Números pagos','Qtde números pendentes','Números pendentes','Valor pago (R$)','Valor pendente (R$)']]
+    .concat(gl.map(g=>[g.nome,g.pessoas.size,g.np.length,nl(g.np),g.nq.length,nl(g.nq),g.vp,g.vq]));
+  // Vendas por indicador (detalhe, quem comprou)
+  const vendas=[['Indicador','Comprador','WhatsApp','Código','Números','Qtde','Valor (R$)','Status']]
+    .concat(cp.filter(c=>c.status!=='cancelado').slice().sort((a,b)=>ind(a).localeCompare(ind(b),'pt-BR')||a.nome_completo.localeCompare(b.nome_completo,'pt-BR'))
+      .map(c=>[ind(c),c.nome_completo,fmtPhone(c.whatsapp),c.codigo,nl(c.numeros),c.quantidade,Number(c.valor_total),st[c.status]]));
+  // Compradores (consolidado por pessoa)
+  const gp={};
+  cp.filter(c=>c.status!=='cancelado').forEach(c=>{
+    const k=digits(c.whatsapp); if(!gp[k]) gp[k]={nome:c.nome_completo,zap:c.whatsapp,email:'',inds:new Set(),n:0,np:[],nq:[],vp:0,vq:0};
+    const g=gp[k]; g.n++; if(c.email) g.email=c.email; g.inds.add(ind(c));
+    if(c.status==='pago'){ g.np.push(...c.numeros); g.vp+=Number(c.valor_total); } else { g.nq.push(...c.numeros); g.vq+=Number(c.valor_total); }
+  });
+  const compradores=[['Nome completo','WhatsApp','E-mail','Indicador(es)','Nº de compras','Números pagos','Qtde pagos','Números pendentes','Qtde pendentes','Valor pago (R$)','Valor pendente (R$)']]
+    .concat(Object.values(gp).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')).map(g=>[g.nome,fmtPhone(g.zap),g.email,[...g.inds].join(', '),g.n,nl(g.np),g.np.length,nl(g.nq),g.nq.length,g.vp,g.vq]));
+  const comp=[['Código','Nome completo','WhatsApp','E-mail','Indicador','Números','Qtde','Valor (R$)','Status','Reservado em','Pago em','Validado por','Observação']]
+    .concat(cp.map(c=>[c.codigo,c.nome_completo,fmtPhone(c.whatsapp),c.email||'',c.indicado_por||'',nl(c.numeros),c.quantidade,Number(c.valor_total),st[c.status]||c.status,fmtDT(c.created_at),fmtDT(c.pago_em),c.validado_por||'',c.observacao||'']));
+  const nums=[['Número','Status','Comprador','WhatsApp','Indicador','Código']];
+  for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; const c=compraDoNumero(n); nums.push([pad2(n), s==='pago'?'Pago':s==='reservado'?'Reservado':'Livre', c?c.nome_completo:'', c?fmtPhone(c.whatsapp):'', c?(c.indicado_por||''):'', c?c.codigo:'']); }
   const wb=XLSX.utils.book_new();
-  [['Resumo',resumo,[44,22]],['Compras',comp,[12,30,18,28,22,30,7,12,12,18,18,18,30]],['Números',nums,[9,12,30,18,12]]].forEach(([n,rows,w])=>{
+  [['Resumo',resumo,[44,22]],
+   ['Por indicador',porInd,[28,13,16,50,18,40,16,18]],
+   ['Vendas por indicador',vendas,[26,30,18,12,36,7,12,12]],
+   ['Compradores',compradores,[30,18,28,26,10,40,10,36,12,14,16]],
+   ['Compras',comp,[12,30,18,28,24,36,7,12,12,18,18,18,30]],
+   ['Números',nums,[9,12,30,18,24,12]]].forEach(([n,rows,w])=>{
     const ws=XLSX.utils.aoa_to_sheet(rows); ws['!cols']=w.map(x=>({wch:x})); XLSX.utils.book_append_sheet(wb,ws,n);
   });
   XLSX.writeFile(wb, `rifa-connect-camp-2027-${todayMaceio()}.xlsx`);
@@ -265,7 +300,7 @@ function Hero(){
       <div class="grid grid-cols-3 gap-2 mt-5 mx-auto" style="max-width:420px">
         <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Cada número</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">${brl(cfg.preco).replace(',00','')}</p></div>
         <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Sorteio</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">${fmtDateBR(cfg.data_sorteio).slice(0,5)}</p><p class="text-[10px] font-bold" style="color:${C.rust}">${fmtDateBR(cfg.data_sorteio).slice(6)}</p></div>
-        <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Números</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">01–100</p></div>
+        <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Números</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">01–300</p></div>
       </div>
       <div class="mt-4 inline-block rounded-full px-5 py-1.5" style="background:rgba(0,0,0,.28)">${cd}</div>
     </div>
@@ -273,7 +308,7 @@ function Hero(){
 }
 function ProgressBlock(){
   const ct=counts(), taken=ct.pago+ct.reservado, pct=Math.round(taken/TOTAL*100);
-  const urgent = ct.livre>0 && ct.livre<=20;
+  const urgent = ct.livre>0 && ct.livre<=30;
   return `
   <div id="progress-block" class="rounded-3xl p-4 bg-white" style="border:1px solid ${C.border}">
     <div class="flex items-end justify-between">
@@ -345,6 +380,7 @@ function PublicView(){
           <li>👤 <b>1 número = 1 pessoa.</b> Você pode comprar quantos quiser.</li>
           <li>📅 Sorteio em <b>${fmtDateBR(cfg.data_sorteio)}</b>. Vendas encerram nesse dia.</li>
           <li>💸 Prêmio de <b>${brl(cfg.premio)}</b> pago via Pix ao ganhador.</li>
+          <li>🧑‍🤝‍🧑 Informe <b>quem te indicou</b>: é obrigatório.</li>
           <li>🔒 Seus dados ficam visíveis <b>somente à organização</b>.</li>
         </ul>
       </section>
@@ -374,7 +410,10 @@ function FormModal(){
         <label class="field-label">Nome completo *</label><input id="f-nome" class="field-input" autocomplete="name" value="${esc(f.nome)}" placeholder="Seu nome e sobrenome" />
         <label class="field-label">WhatsApp (com DDD) *</label><input id="f-zap" class="field-input" inputmode="tel" autocomplete="tel" value="${esc(f.whatsapp)}" placeholder="(82) 99999-9999" />
         <label class="field-label">E-mail (opcional)</label><input id="f-email" type="email" class="field-input" autocomplete="email" value="${esc(f.email)}" placeholder="voce@email.com" />
-        <label class="field-label">Quem indicou? (opcional)</label><input id="f-ind" class="field-input" value="${esc(f.indicado)}" placeholder="Nome de quem te convidou" />
+        <label class="field-label">Quem indicou você? *</label>
+        ${state.indicadores.filter(i=>i.ativo).length
+          ? `<select id="f-ind" class="field-input"><option value="">Selecione quem te indicou</option>${state.indicadores.filter(i=>i.ativo).map(i=>`<option value="${esc(i.nome)}" ${f.indicado===i.nome?'selected':''}>${esc(i.nome)}</option>`).join('')}</select>`
+          : `<div class="rounded-xl p-3 mb-3 text-xs font-semibold" style="background:#FDE8E0;color:${C.rust}">A lista de indicadores ainda não foi cadastrada. Fale com a organização.</div>`}
         <label class="flex items-start gap-2 text-xs mb-4" style="color:#6B5E4A"><input id="f-lgpd" type="checkbox" ${f.lgpd?'checked':''} style="accent-color:${C.orange};width:18px;height:18px;margin-top:1px" />
           <span>Autorizo o uso dos meus dados <b>apenas</b> para controle da rifa e contato sobre o sorteio (LGPD).</span></label>
         <button id="submit-reserva" class="w-full rounded-2xl py-3.5 font-bold text-white header-gradient">Reservar meus números</button>
@@ -448,12 +487,13 @@ function statusBadge(s){
   return `<span class="role-badge text-white" style="background:${m[1]}">${m[0]}</span>`;
 }
 function AdminView(){
-  const tabs=[['resumo','layout-dashboard','Resumo'],['compras','receipt','Compras'],['numeros','hash','Números'],['ajustes','settings','Ajustes']];
+  const tabs=[['resumo','layout-dashboard','Resumo'],['compras','receipt','Compras'],['numeros','hash','Números'],['indicadores','users','Indicadores'],['ajustes','settings','Ajustes']];
   const pend=state.compras.filter(c=>c.status==='pendente').length;
   let body='';
   if(state.adminTab==='resumo') body=AdminResumo();
   else if(state.adminTab==='compras') body=AdminCompras();
   else if(state.adminTab==='numeros') body=AdminNumeros();
+  else if(state.adminTab==='indicadores') body=AdminIndicadores();
   else body=AdminAjustes();
   return `
   <div class="min-h-screen" style="padding-bottom:90px">
@@ -506,7 +546,7 @@ function CompraCard(c){
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0"><p class="font-bold text-sm truncate" style="color:${C.navy}">${esc(c.nome_completo)}</p>
         <p class="text-xs" style="color:#8A7A63">${esc(c.codigo)} · ${fmtPhone(c.whatsapp)}${c.email?' · '+esc(c.email):''}</p>
-        ${c.indicado_por?`<p class="text-xs" style="color:#8A7A63">Indicação: ${esc(c.indicado_por)}</p>`:''}</div>
+        <p class="text-xs font-bold" style="color:${C.rust}">🧑‍🤝‍🧑 Indicador: ${esc(c.indicado_por||'—')}</p></div>
       ${statusBadge(c.status)}
     </div>
     <div class="flex flex-wrap gap-1 mt-2">${c.numeros.map(n=>`<span class="headline text-lg px-2 rounded-md text-white" style="background:${c.status==='pago'?C.navy:c.status==='cancelado'?'#B5A88F':C.orange}">${pad2(n)}</span>`).join('')}</div>
@@ -524,8 +564,9 @@ function filteredCompras(){
   const q=state.search.trim().toLowerCase(), qd=digits(q);
   return state.compras.filter(c=>{
     if(state.filter!=='todos' && c.status!==state.filter) return false;
+    if(state.indFilter && (c.indicado_por||'')!==state.indFilter) return false;
     if(!q) return true;
-    return c.nome_completo.toLowerCase().includes(q) || c.codigo.toLowerCase().includes(q) || (qd && digits(c.whatsapp).includes(qd)) || (qd && c.numeros.some(n=>String(n)===String(Number(qd))));
+    return c.nome_completo.toLowerCase().includes(q) || (c.indicado_por||'').toLowerCase().includes(q) || c.codigo.toLowerCase().includes(q) || (qd && digits(c.whatsapp).includes(qd)) || (qd && c.numeros.some(n=>String(n)===String(Number(qd))));
   });
 }
 function AdminCompras(){
@@ -533,6 +574,7 @@ function AdminCompras(){
   const cnt=k=>k==='todos'?state.compras.length:state.compras.filter(c=>c.status===k).length;
   return `
   <input id="search" class="field-input" style="margin-bottom:8px" placeholder="Buscar por nome, código, telefone ou número" value="${esc(state.search)}" />
+  <select id="ind-filter" class="field-input" style="margin-bottom:8px"><option value="">Todos os indicadores</option>${[...new Set([...state.indicadores.map(i=>i.nome),...state.compras.map(c=>c.indicado_por).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(n=>`<option value="${esc(n)}" ${state.indFilter===n?'selected':''}>${esc(n)}</option>`).join('')}</select>
   <div class="flex gap-2 overflow-x-auto pb-1">${chips.map(c=>`<button data-filter="${c[0]}" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-bold" style="${state.filter===c[0]?`background:${C.orange};color:#fff`:`background:#fff;border:1px solid ${C.border};color:${C.rust}`}">${c[1]} (${cnt(c[0])})</button>`).join('')}</div>
   <div id="compras-list">${comprasListHTML()}</div>`;
 }
@@ -541,7 +583,68 @@ function AdminNumeros(){
   let g=''; for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; g+=`<button class="num adm ${s==='pago'?'pago':s==='reservado'?'res':''}" style="${s==='pago'?'text-decoration:none;color:#fff;cursor:pointer':s==='reservado'?'cursor:pointer':''}" data-adm-n="${n}">${pad2(n)}</button>`; }
   const d=state.numDetail, c=d? compraDoNumero(d):null;
   return `<p class="text-xs mb-2" style="color:#8A7A63">Toque em um número para ver quem comprou.</p><div class="grid grid-cols-5 sm:grid-cols-10 gap-2">${g}</div>
-  ${d?`<div class="rounded-2xl p-4 mt-4 bg-white" style="border:2px solid ${C.orange}"><p class="headline text-3xl" style="color:${C.rust}">Nº ${pad2(d)}</p>${c?`<p class="font-bold text-sm">${esc(c.nome_completo)} ${statusBadge(c.status)}</p><p class="text-xs" style="color:#8A7A63">${esc(c.codigo)} · ${fmtPhone(c.whatsapp)}</p>`:`<p class="text-sm" style="color:#2E7D4F;font-weight:600">Livre</p>`}</div>`:''}`;
+  ${d?`<div class="rounded-2xl p-4 mt-4 bg-white" style="border:2px solid ${C.orange}"><p class="headline text-3xl" style="color:${C.rust}">Nº ${pad2(d)}</p>${c?`<p class="font-bold text-sm">${esc(c.nome_completo)} ${statusBadge(c.status)}</p><p class="text-xs" style="color:#8A7A63">${esc(c.codigo)} · ${fmtPhone(c.whatsapp)}</p><p class="text-xs font-bold" style="color:${C.rust}">Indicador: ${esc(c.indicado_por||'—')}</p>`:`<p class="text-sm" style="color:#2E7D4F;font-weight:600">Livre</p>`}</div>`:''}`;
+}
+
+function indStats(){
+  const m={};
+  state.indicadores.forEach(i=>{ m[i.nome.trim().toLowerCase()]={ id:i.id, nome:i.nome, ativo:i.ativo, pessoas:new Set(), pagos:0, pend:0, vPago:0, vPend:0 }; });
+  state.compras.forEach(c=>{
+    if(c.status==='cancelado') return;
+    const nome=c.indicado_por||'(sem indicador)', k=nome.trim().toLowerCase();
+    if(!m[k]) m[k]={ id:null, nome, ativo:false, pessoas:new Set(), pagos:0, pend:0, vPago:0, vPend:0 };
+    const g=m[k]; g.pessoas.add(digits(c.whatsapp));
+    if(c.status==='pago'){ g.pagos+=c.quantidade; g.vPago+=Number(c.valor_total); } else { g.pend+=c.quantidade; g.vPend+=Number(c.valor_total); }
+  });
+  return Object.values(m).sort((a,b)=>b.pagos-a.pagos || a.nome.localeCompare(b.nome,'pt-BR'));
+}
+function AdminIndicadores(){
+  const list=indStats();
+  return `
+  <div class="bg-white rounded-3xl p-4" style="border:1px solid ${C.border}">
+    <h3 class="headline text-2xl" style="color:${C.rust}">CADASTRAR INDICADORES</h3>
+    <p class="text-xs mb-2" style="color:#8A7A63">Quem vende/indica a rifa. Esses nomes aparecem como opções para o comprador. Digite um por linha (ou separados por vírgula) para cadastrar vários de uma vez.</p>
+    <textarea id="ind-new" rows="4" class="field-input" style="margin-bottom:8px" placeholder="Maria Silva&#10;João Souza&#10;Ana Paula"></textarea>
+    <button id="add-ind" class="w-full rounded-2xl py-3 font-bold text-white header-gradient">Cadastrar indicadores</button>
+  </div>
+  <h3 class="headline text-2xl mt-5" style="color:${C.rustDark}">INDICADORES (${list.length})</h3>
+  <p class="text-[11px]" style="color:#8A7A63">Ordenados por números pagos. Para o sorteio contam só os números <b>pagos</b>.</p>
+  ${list.length? list.map(g=>`
+    <div class="bg-white rounded-2xl p-3 mt-2" style="border:1px solid ${C.border};${g.ativo?'':'opacity:.7'}">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0"><p class="font-bold text-sm truncate" style="color:${C.navy}">${esc(g.nome)}</p>
+          <p class="text-[11px]" style="color:#8A7A63">${g.pessoas.size} comprador(es) · ${g.pagos} pago(s) · ${g.pend} pendente(s)</p></div>
+        <p class="headline text-2xl" style="color:${C.rust}">${brl(g.vPago)}</p>
+      </div>
+      ${g.id?`<div class="flex gap-2 mt-2">
+        <button data-ind-toggle="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:${C.cream};color:${C.rustDark}">${g.ativo?'Desativar':'Ativar'}</button>
+        <button data-ind-del="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:#FDE8E0;color:${C.rust}">Excluir</button>
+        ${g.ativo?'':'<span class="text-[11px] self-center" style="color:#8A7A63">oculto para compradores</span>'}</div>`:'<p class="text-[11px] mt-1" style="color:#8A7A63">Não está na lista atual.</p>'}
+    </div>`).join('') : `<p class="text-sm mt-3" style="color:#8A7A63">Nenhum indicador cadastrado. Cadastre acima para liberar as compras.</p>`}`;
+}
+async function addIndicadores(){
+  const raw=document.getElementById('ind-new').value;
+  const nomes=[...new Map(raw.split(/[\n,;]+/).map(x=>x.trim().replace(/\s+/g,' ')).filter(Boolean).map(n=>[n.toLowerCase(),n])).values()];
+  if(!nomes.length) return toast('Digite pelo menos um nome.');
+  const ex=new Set(state.indicadores.map(i=>i.nome.trim().toLowerCase()));
+  const novos=nomes.filter(n=>!ex.has(n.toLowerCase()));
+  if(!novos.length) return toast('Esses nomes já estão cadastrados.');
+  const { error } = await sb.from('rifa_indicadores').insert(novos.map(nome=>({nome})));
+  if(error) return toast(errMsg(error));
+  toast(`${novos.length} indicador(es) cadastrado(s)!`, true); await loadPublic(false); render();
+}
+async function toggleIndicador(id){
+  const i=state.indicadores.find(x=>x.id===id); if(!i) return;
+  const { error } = await sb.from('rifa_indicadores').update({ ativo:!i.ativo }).eq('id',id);
+  if(error) return toast(errMsg(error));
+  await loadPublic(false); render();
+}
+async function excluirIndicador(id){
+  const i=state.indicadores.find(x=>x.id===id); if(!i) return;
+  if(!confirm(`Excluir "${i.nome}" da lista?\nAs compras já feitas continuam com esse nome registrado.`)) return;
+  const { error } = await sb.from('rifa_indicadores').delete().eq('id',id);
+  if(error) return toast(errMsg(error));
+  await loadPublic(false); render();
 }
 function AdminAjustes(){
   const c=state.config;
@@ -639,7 +742,10 @@ function bind(){
     document.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>cancelarCompra(b.dataset.cancel));
     document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{ state.filter=b.dataset.filter; render(); });
     document.querySelectorAll('[data-adm-n]').forEach(b=>b.onclick=()=>{ state.numDetail=Number(b.dataset.admN); render(); });
-    on('export-xlsx',exportExcel); on('save-aj',salvarAjustes);
+    on('export-xlsx',exportExcel); on('save-aj',salvarAjustes); on('add-ind',addIndicadores);
+    document.querySelectorAll('[data-ind-toggle]').forEach(b=>b.onclick=()=>toggleIndicador(b.dataset.indToggle));
+    document.querySelectorAll('[data-ind-del]').forEach(b=>b.onclick=()=>excluirIndicador(b.dataset.indDel));
+    const idf=$('ind-filter'); if(idf) idf.onchange=()=>{ state.indFilter=idf.value; render(); };
     const s=$('search'); if(s) s.oninput=()=>{ state.search=s.value; const l=$('compras-list'); l.innerHTML=comprasListHTML(); bindAdminList(); if(window.lucide) lucide.createIcons(); };
   }
 }
