@@ -80,7 +80,7 @@ const state = {
   form:{ nome:'', whatsapp:'', email:'', indicado:'', lgpd:false },
   // auth / admin
   user:null, isAdmin:false, adminName:'', authMode:'login', authError:'', authBusy:false,
-  adminTab:'resumo', indicadores:[], indFilter:'', compras:[], filter:'todos', search:'', numDetail:null,
+  adminTab:'resumo', refInd:'', indicadores:[], indFilter:'', compras:[], filter:'todos', search:'', numDetail:null,
 };
 
 /* ---------------- helpers ---------------- */
@@ -92,6 +92,15 @@ function fmtPhone(s){ let d = digits(s); if(d.startsWith('55') && d.length>11) d
   if(d.length===11) return `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`;
   if(d.length===10) return `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`; return s; }
 function waLink(phone, text){ let d = digits(phone); if(d.length<=11) d='55'+d; return `https://wa.me/${d}${text?('?text='+encodeURIComponent(text)):''}`; }
+function slugify(t){ return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''); }
+function refLink(nome){ return location.href.split(/[?#]/)[0] + '?v=' + slugify(nome); }
+function resolveRef(){
+  if(state.refInd) return;
+  let v=''; try{ v=new URLSearchParams(location.search).get('v')||''; }catch(e){}
+  if(!v) return;
+  const m=state.indicadores.find(i=>i.ativo && slugify(i.nome)===slugify(v));
+  if(m){ state.refInd=m.nome; state.form.indicado=m.nome; }
+}
 function todayMaceio(){ return new Date(Date.now()-3*3600*1000).toISOString().slice(0,10); }
 function daysToDraw(){ const a=new Date(state.config.data_sorteio+'T00:00:00Z'), b=new Date(todayMaceio()+'T00:00:00Z'); return Math.round((a-b)/86400000); }
 function salesClosed(){ return daysToDraw() <= 0; }
@@ -135,7 +144,7 @@ async function loadPublic(first){
       sb.from('rifa_indicadores').select('id,nome,ativo').order('nome')
     ]);
     if(cfg.error) throw cfg.error; if(nums.error) throw nums.error; if(inds.error) throw inds.error;
-    state.indicadores = inds.data||[];
+    state.indicadores = inds.data||[]; resolveRef();
     (cfg.data||[]).forEach(r => { state.config[r.chave] = ['preco','premio','horas_reserva'].includes(r.chave) ? Number(r.valor) : r.valor; });
     state.numeros = {}; (nums.data||[]).forEach(r => state.numeros[r.numero] = r);
     // remove da seleção números que ficaram indisponíveis
@@ -245,8 +254,8 @@ function exportExcel(){
     if(c.status==='pago'){ g.np.push(...c.numeros); g.vp+=Number(c.valor_total); } else { g.nq.push(...c.numeros); g.vq+=Number(c.valor_total); }
   });
   const gl=Object.values(gi).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
-  const porInd=[['Indicador','Compradores','Qtde números pagos','Números pagos','Qtde números pendentes','Números pendentes','Valor pago (R$)','Valor pendente (R$)']]
-    .concat(gl.map(g=>[g.nome,g.pessoas.size,g.np.length,nl(g.np),g.nq.length,nl(g.nq),g.vp,g.vq]));
+  const porInd=[['Indicador','Compradores','Qtde números pagos','Números pagos','Qtde números pendentes','Números pendentes','Valor pago (R$)','Valor pendente (R$)','Link do vendedor']]
+    .concat(gl.map(g=>[g.nome,g.pessoas.size,g.np.length,nl(g.np),g.nq.length,nl(g.nq),g.vp,g.vq,refLink(g.nome)]));
   // Vendas por indicador (detalhe, quem comprou)
   const vendas=[['Indicador','Comprador','WhatsApp','Código','Números','Qtde','Valor (R$)','Status']]
     .concat(cp.filter(c=>c.status!=='cancelado').slice().sort((a,b)=>ind(a).localeCompare(ind(b),'pt-BR')||a.nome_completo.localeCompare(b.nome_completo,'pt-BR'))
@@ -266,7 +275,7 @@ function exportExcel(){
   for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; const c=compraDoNumero(n); nums.push([pad2(n), s==='pago'?'Pago':s==='reservado'?'Reservado':'Livre', c?c.nome_completo:'', c?fmtPhone(c.whatsapp):'', c?(c.indicado_por||''):'', c?c.codigo:'']); }
   const wb=XLSX.utils.book_new();
   [['Resumo',resumo,[44,22]],
-   ['Por indicador',porInd,[28,13,16,50,18,40,16,18]],
+   ['Por indicador',porInd,[28,13,16,50,18,40,16,18,60]],
    ['Vendas por indicador',vendas,[26,30,18,12,36,7,12,12]],
    ['Compradores',compradores,[30,18,28,26,10,40,10,36,12,14,16]],
    ['Compras',comp,[12,30,18,28,24,36,7,12,12,18,18,18,30]],
@@ -352,7 +361,7 @@ function PublicView(){
     ${Hero()}
     <main class="px-4 -mt-1 mx-auto" style="max-width:640px">
       <div class="mt-5">${state.loadError ? `<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:#FDE8E0;color:${C.rust}">⚠️ ${esc(state.loadError)} <button id="retry-load" class="underline ml-1">Tentar de novo</button></div>`:''}
-        <div id="progress-wrap">${ProgressBlock()}</div></div>
+        ${state.refInd?`<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:${C.cream};color:${C.rustDark}">🧑‍🤝‍🧑 Você está comprando pelo link de <b>${esc(state.refInd)}</b>.</div>`:''}<div id="progress-wrap">${ProgressBlock()}</div></div>
 
       <section class="mt-5">
         <h2 class="headline text-3xl" style="color:${C.rustDark}">${closed?'NÚMEROS':'ESCOLHA SEUS NÚMEROS'}</h2>
@@ -411,7 +420,9 @@ function FormModal(){
         <label class="field-label">WhatsApp (com DDD) *</label><input id="f-zap" class="field-input" inputmode="tel" autocomplete="tel" value="${esc(f.whatsapp)}" placeholder="(82) 99999-9999" />
         <label class="field-label">E-mail (opcional)</label><input id="f-email" type="email" class="field-input" autocomplete="email" value="${esc(f.email)}" placeholder="voce@email.com" />
         <label class="field-label">Quem indicou você? *</label>
-        ${state.indicadores.filter(i=>i.ativo).length
+        ${state.refInd
+          ? `<div class="field-input" style="background:${C.cream};font-weight:700;color:${C.rustDark}">🧑‍🤝‍🧑 ${esc(state.refInd)}</div><input type="hidden" id="f-ind" value="${esc(state.refInd)}" />`
+          : state.indicadores.filter(i=>i.ativo).length
           ? `<select id="f-ind" class="field-input"><option value="">Selecione quem te indicou</option>${state.indicadores.filter(i=>i.ativo).map(i=>`<option value="${esc(i.nome)}" ${f.indicado===i.nome?'selected':''}>${esc(i.nome)}</option>`).join('')}</select>`
           : `<div class="rounded-xl p-3 mb-3 text-xs font-semibold" style="background:#FDE8E0;color:${C.rust}">A lista de indicadores ainda não foi cadastrada. Fale com a organização.</div>`}
         <label class="flex items-start gap-2 text-xs mb-4" style="color:#6B5E4A"><input id="f-lgpd" type="checkbox" ${f.lgpd?'checked':''} style="accent-color:${C.orange};width:18px;height:18px;margin-top:1px" />
@@ -603,7 +614,7 @@ function AdminIndicadores(){
   return `
   <div class="bg-white rounded-3xl p-4" style="border:1px solid ${C.border}">
     <h3 class="headline text-2xl" style="color:${C.rust}">CADASTRAR INDICADORES</h3>
-    <p class="text-xs mb-2" style="color:#8A7A63">Quem vende/indica a rifa. Esses nomes aparecem como opções para o comprador. Digite um por linha (ou separados por vírgula) para cadastrar vários de uma vez.</p>
+    <p class="text-xs mb-2" style="color:#8A7A63">Quem vende/indica a rifa. Cada indicador ganha um <b>link próprio</b> (botão Copiar link): quem compra por ele já entra com o nome travado. Sem o link, esses nomes aparecem como opções. Digite um por linha (ou separados por vírgula) para cadastrar vários de uma vez.</p>
     <textarea id="ind-new" rows="4" class="field-input" style="margin-bottom:8px" placeholder="Maria Silva&#10;João Souza&#10;Ana Paula"></textarea>
     <button id="add-ind" class="w-full rounded-2xl py-3 font-bold text-white header-gradient">Cadastrar indicadores</button>
   </div>
@@ -619,6 +630,7 @@ function AdminIndicadores(){
       ${g.id?`<div class="flex gap-2 mt-2">
         <button data-ind-toggle="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:${C.cream};color:${C.rustDark}">${g.ativo?'Desativar':'Ativar'}</button>
         <button data-ind-del="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:#FDE8E0;color:${C.rust}">Excluir</button>
+        ${g.ativo?`<button data-ind-link="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:${C.orange}">Copiar link</button><button data-ind-wa="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:#25A244">WhatsApp</button>`:''}
         ${g.ativo?'':'<span class="text-[11px] self-center" style="color:#8A7A63">oculto para compradores</span>'}</div>`:'<p class="text-[11px] mt-1" style="color:#8A7A63">Não está na lista atual.</p>'}
     </div>`).join('') : `<p class="text-sm mt-3" style="color:#8A7A63">Nenhum indicador cadastrado. Cadastre acima para liberar as compras.</p>`}`;
 }
@@ -744,6 +756,8 @@ function bind(){
     document.querySelectorAll('[data-adm-n]').forEach(b=>b.onclick=()=>{ state.numDetail=Number(b.dataset.admN); render(); });
     on('export-xlsx',exportExcel); on('save-aj',salvarAjustes); on('add-ind',addIndicadores);
     document.querySelectorAll('[data-ind-toggle]').forEach(b=>b.onclick=()=>toggleIndicador(b.dataset.indToggle));
+    document.querySelectorAll('[data-ind-link]').forEach(b=>b.onclick=()=>{ const i=state.indicadores.find(x=>x.id===b.dataset.indLink); if(i) copy(refLink(i.nome),'Link de '+i.nome); });
+    document.querySelectorAll('[data-ind-wa]').forEach(b=>b.onclick=()=>{ const i=state.indicadores.find(x=>x.id===b.dataset.indWa); if(i) window.open('https://wa.me/?text='+encodeURIComponent('Seu link da rifa CONNECT CAMP 2027 (já com o seu nome em "Quem indicou"): '+refLink(i.nome)),'_blank'); });
     document.querySelectorAll('[data-ind-del]').forEach(b=>b.onclick=()=>excluirIndicador(b.dataset.indDel));
     const idf=$('ind-filter'); if(idf) idf.onchange=()=>{ state.indFilter=idf.value; render(); };
     const s=$('search'); if(s) s.oninput=()=>{ state.search=s.value; const l=$('compras-list'); l.innerHTML=comprasListHTML(); bindAdminList(); if(window.lucide) lucide.createIcons(); };
