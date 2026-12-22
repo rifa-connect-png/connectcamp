@@ -71,7 +71,7 @@ const TOTAL = 300;
 const state = {
   view:'public',            // public | login | admin
   loading:false, loadError:'',
-  config:{ preco:10, premio:500, data_sorteio:'2027-01-16', horas_reserva:24, chave_pix:'', pix_nome:'ADVEC MACEIO', pix_cidade:'MACEIO', whatsapp_contato:'' },
+  config:{ preco:10, premio:500, data_sorteio:'2027-01-16', horas_reserva:24, numeros_por_vendedor:60, chave_pix:'', pix_nome:'ADVEC MACEIO', pix_cidade:'MACEIO', whatsapp_contato:'' },
   numeros:{},               // n -> {status, compra_id}
   selected:new Set(),
   modal:null,               // form | success | numdetail
@@ -101,12 +101,15 @@ function resolveRef(){
   const m=state.indicadores.find(i=>i.ativo && slugify(i.nome)===slugify(v));
   if(m){ state.refInd=m.nome; state.form.indicado=m.nome; }
 }
+function refObj(){ return state.indicadores.find(i=>i.nome===state.refInd && i.ativo)||null; }
+function faixa(){ const r=refObj(); return (r && r.inicio)? {ini:r.inicio, fim:r.fim} : null; }
+function ownerOf(n){ return state.indicadores.find(i=>i.inicio && n>=i.inicio && n<=i.fim)||null; }
 function todayMaceio(){ return new Date(Date.now()-3*3600*1000).toISOString().slice(0,10); }
 function daysToDraw(){ const a=new Date(state.config.data_sorteio+'T00:00:00Z'), b=new Date(todayMaceio()+'T00:00:00Z'); return Math.round((a-b)/86400000); }
 function salesClosed(){ return daysToDraw() <= 0; }
 function fmtDateBR(iso){ if(!iso) return ''; const [y,m,d]=iso.slice(0,10).split('-'); return `${d}/${m}/${y}`; }
 function fmtDT(iso){ if(!iso) return ''; return new Date(iso).toLocaleString('pt-BR',{timeZone:'America/Maceio',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
-function counts(){ let l=0,r=0,p=0; for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; if(s==='pago')p++; else if(s==='reservado')r++; else l++; } return {livre:l,reservado:r,pago:p}; }
+function counts(f){ let l=0,r=0,p=0; for(let n=(f?f.ini:1);n<=(f?f.fim:TOTAL);n++){ const s=(state.numeros[n]||{}).status||'livre'; if(s==='pago')p++; else if(s==='reservado')r++; else l++; } return {livre:l,reservado:r,pago:p}; }
 function toast(msg, ok=false){
   const t=document.getElementById('toast'); t.textContent=msg; t.style.background= ok? '#2E7D4F' : C.rust; t.style.display='block';
   clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.display='none', 4200);
@@ -141,11 +144,11 @@ async function loadPublic(first){
     const [cfg, nums, inds] = await Promise.all([
       sb.from('rifa_config').select('chave,valor'),
       sb.from('rifa_numeros').select('numero,status,compra_id').order('numero').range(0,999),
-      sb.from('rifa_indicadores').select('id,nome,ativo').order('nome')
+      sb.from('rifa_indicadores').select('id,nome,ativo,inicio,fim').order('nome')
     ]);
     if(cfg.error) throw cfg.error; if(nums.error) throw nums.error; if(inds.error) throw inds.error;
     state.indicadores = inds.data||[]; resolveRef();
-    (cfg.data||[]).forEach(r => { state.config[r.chave] = ['preco','premio','horas_reserva'].includes(r.chave) ? Number(r.valor) : r.valor; });
+    (cfg.data||[]).forEach(r => { state.config[r.chave] = ['preco','premio','horas_reserva','numeros_por_vendedor'].includes(r.chave) ? Number(r.valor) : r.valor; });
     state.numeros = {}; (nums.data||[]).forEach(r => state.numeros[r.numero] = r);
     // remove da seleção números que ficaram indisponíveis
     [...state.selected].forEach(n => { if(((state.numeros[n]||{}).status||'livre')!=='livre') state.selected.delete(n); });
@@ -179,6 +182,7 @@ async function enterAdmin(){
 /* ---------------- ações públicas ---------------- */
 function toggleNumber(n){
   if(salesClosed()) return;
+  const f=faixa(); if(!f || n<f.ini || n>f.fim) return;
   const s=(state.numeros[n]||{}).status||'livre'; if(s!=='livre') return;
   state.selected.has(n)? state.selected.delete(n) : state.selected.add(n);
   refreshPublicLive();
@@ -221,7 +225,7 @@ async function salvarAjustes(){
   const g = id => document.getElementById(id).value.trim();
   const rows = [
     ['preco', g('aj-preco').replace(',','.')], ['premio', g('aj-premio').replace(',','.')], ['data_sorteio', g('aj-data')],
-    ['horas_reserva', g('aj-horas')], ['chave_pix', g('aj-pix')], ['pix_nome', g('aj-pixnome')], ['pix_cidade', g('aj-pixcidade')],
+    ['horas_reserva', g('aj-horas')], ['numeros_por_vendedor', g('aj-nvend')], ['chave_pix', g('aj-pix')], ['pix_nome', g('aj-pixnome')], ['pix_cidade', g('aj-pixcidade')],
     ['whatsapp_contato', digits(g('aj-zap'))]
   ];
   if(!(Number(rows[0][1])>0)) return toast('Informe um valor por número válido.');
@@ -247,15 +251,18 @@ function exportExcel(){
   ];
   // Por indicador (base do sorteio: números PAGOS)
   const gi={};
-  state.indicadores.forEach(i=>{ gi[i.nome.trim().toLowerCase()]={nome:i.nome,pessoas:new Set(),np:[],nq:[],vp:0,vq:0}; });
+  state.indicadores.forEach(i=>{ gi[i.nome.trim().toLowerCase()]={ini:i.inicio,fim:i.fim,nome:i.nome,pessoas:new Set(),np:[],nq:[],vp:0,vq:0}; });
   cp.filter(c=>c.status!=='cancelado').forEach(c=>{
     const k=ind(c).trim().toLowerCase(); if(!gi[k]) gi[k]={nome:ind(c),pessoas:new Set(),np:[],nq:[],vp:0,vq:0};
     const g=gi[k]; g.pessoas.add(digits(c.whatsapp));
     if(c.status==='pago'){ g.np.push(...c.numeros); g.vp+=Number(c.valor_total); } else { g.nq.push(...c.numeros); g.vq+=Number(c.valor_total); }
   });
   const gl=Object.values(gi).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
-  const porInd=[['Indicador','Compradores','Qtde números pagos','Números pagos','Qtde números pendentes','Números pendentes','Valor pago (R$)','Valor pendente (R$)','Link do vendedor']]
-    .concat(gl.map(g=>[g.nome,g.pessoas.size,g.np.length,nl(g.np),g.nq.length,nl(g.nq),g.vp,g.vq,refLink(g.nome)]));
+  const porInd=[['Indicador','Faixa de números','Meta (números)','Compradores','Qtde números pagos','% da meta (pagos)','Números pagos','Qtde números pendentes','Números pendentes','Valor pago (R$)','Valor pendente (R$)','Link do vendedor']]
+    .concat(gl.map(g=>{ const meta=g.ini?(g.fim-g.ini+1):''; return [g.nome,g.ini?pad2(g.ini)+' a '+pad2(g.fim):'',meta,g.pessoas.size,g.np.length,meta?Math.round(g.np.length/meta*100)+'%':'',nl(g.np),g.nq.length,nl(g.nq),g.vp,g.vq,refLink(g.nome)]; }));
+  // Sorteio: uma linha por número pago (sorteia o vendedor e depois o número dele)
+  const sorteio=[['Vendedor','Número pago','Comprador','WhatsApp','Código']];
+  pagos.slice().sort((a,b)=>ind(a).localeCompare(ind(b),'pt-BR')).forEach(c=>c.numeros.slice().sort((x,y)=>x-y).forEach(n=>sorteio.push([ind(c),pad2(n),c.nome_completo,fmtPhone(c.whatsapp),c.codigo])));
   // Vendas por indicador (detalhe, quem comprou)
   const vendas=[['Indicador','Comprador','WhatsApp','Código','Números','Qtde','Valor (R$)','Status']]
     .concat(cp.filter(c=>c.status!=='cancelado').slice().sort((a,b)=>ind(a).localeCompare(ind(b),'pt-BR')||a.nome_completo.localeCompare(b.nome_completo,'pt-BR'))
@@ -275,7 +282,8 @@ function exportExcel(){
   for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; const c=compraDoNumero(n); nums.push([pad2(n), s==='pago'?'Pago':s==='reservado'?'Reservado':'Livre', c?c.nome_completo:'', c?fmtPhone(c.whatsapp):'', c?(c.indicado_por||''):'', c?c.codigo:'']); }
   const wb=XLSX.utils.book_new();
   [['Resumo',resumo,[44,22]],
-   ['Por indicador',porInd,[28,13,16,50,18,40,16,18,60]],
+   ['Por indicador',porInd,[24,16,12,13,16,14,50,18,40,16,18,60]],
+   ['Sorteio (pagos)',sorteio,[24,12,30,18,12]],
    ['Vendas por indicador',vendas,[26,30,18,12,36,7,12,12]],
    ['Compradores',compradores,[30,18,28,26,10,40,10,36,12,14,16]],
    ['Compras',comp,[12,30,18,28,24,36,7,12,12,18,18,18,30]],
@@ -309,19 +317,19 @@ function Hero(){
       <div class="grid grid-cols-3 gap-2 mt-5 mx-auto" style="max-width:420px">
         <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Cada número</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">${brl(cfg.preco).replace(',00','')}</p></div>
         <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Sorteio</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">${fmtDateBR(cfg.data_sorteio).slice(0,5)}</p><p class="text-[10px] font-bold" style="color:${C.rust}">${fmtDateBR(cfg.data_sorteio).slice(6)}</p></div>
-        <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Números</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">01–300</p></div>
+        <div class="rounded-2xl py-3 px-1" style="background:${C.cream}"><p class="text-[10px] font-semibold uppercase" style="color:${C.rust}">Números</p><p class="headline text-3xl leading-none" style="color:${C.rustDark}">${(()=>{ const f=faixa(); return f? pad2(f.ini)+'–'+pad2(f.fim) : '01–300'; })()}</p></div>
       </div>
       <div class="mt-4 inline-block rounded-full px-5 py-1.5" style="background:rgba(0,0,0,.28)">${cd}</div>
     </div>
   </header>`;
 }
 function ProgressBlock(){
-  const ct=counts(), taken=ct.pago+ct.reservado, pct=Math.round(taken/TOTAL*100);
-  const urgent = ct.livre>0 && ct.livre<=30;
+  const f=faixa(), tot=f?(f.fim-f.ini+1):TOTAL, ct=counts(f), taken=ct.pago+ct.reservado, pct=Math.round(taken/tot*100);
+  const urgent = ct.livre>0 && ct.livre<=Math.ceil(tot*0.1);
   return `
   <div id="progress-block" class="rounded-3xl p-4 bg-white" style="border:1px solid ${C.border}">
     <div class="flex items-end justify-between">
-      <p class="headline text-3xl leading-none" style="color:${C.rust}">${taken} <span class="text-lg" style="color:#8A7A63">de ${TOTAL} escolhidos</span></p>
+      <p class="headline text-3xl leading-none" style="color:${C.rust}">${taken} <span class="text-lg" style="color:#8A7A63">de ${tot} escolhidos</span></p>
       <p class="text-xs font-bold" style="color:${C.orange}">${ct.livre} livres</p>
     </div>
     <div class="mt-2 h-3 rounded-full overflow-hidden" style="background:${C.border}"><div class="h-full rounded-full header-gradient" style="width:${pct}%"></div></div>
@@ -330,11 +338,11 @@ function ProgressBlock(){
   </div>`;
 }
 function GridHTML(){
-  let h=''; const closed=salesClosed();
-  for(let n=1;n<=TOTAL;n++){
+  let h=''; const closed=salesClosed(); const f=faixa();
+  for(let n=(f?f.ini:1);n<=(f?f.fim:TOTAL);n++){
     const s=(state.numeros[n]||{}).status||'livre';
     const cls = s==='pago'?'pago': s==='reservado'?'res': state.selected.has(n)?'sel':'';
-    h+=`<button class="num ${cls}" data-n="${n}" ${(s!=='livre'||closed)?'disabled':''} aria-label="Número ${n}">${pad2(n)}</button>`;
+    h+=`<button class="num ${cls}" data-n="${n}" ${(s!=='livre'||closed||!f)?'disabled':''} aria-label="Número ${n}">${pad2(n)}</button>`;
   }
   return h;
 }
@@ -361,7 +369,11 @@ function PublicView(){
     ${Hero()}
     <main class="px-4 -mt-1 mx-auto" style="max-width:640px">
       <div class="mt-5">${state.loadError ? `<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:#FDE8E0;color:${C.rust}">⚠️ ${esc(state.loadError)} <button id="retry-load" class="underline ml-1">Tentar de novo</button></div>`:''}
-        ${state.refInd?`<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:${C.cream};color:${C.rustDark}">🧑‍🤝‍🧑 Você está comprando pelo link de <b>${esc(state.refInd)}</b>.</div>`:''}<div id="progress-wrap">${ProgressBlock()}</div></div>
+        ${state.refInd
+   ? (faixa()
+       ? `<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:${C.cream};color:${C.rustDark}">🧑‍🤝‍🧑 Você está comprando pelo link de <b>${esc(state.refInd)}</b>. Estes são os números dele(a): <b>${pad2(faixa().ini)} a ${pad2(faixa().fim)}</b>.</div>`
+       : `<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:#FDE8E0;color:${C.rust}">Este vendedor ainda não tem números liberados. Fale com a organização.</div>`)
+   : `<div class="rounded-2xl p-3 mb-3 text-sm font-semibold" style="background:${C.cream};color:${C.rustDark}">🔗 Para comprar, abra o <b>link do vendedor</b> que te indicou. Cada vendedor tem a sua faixa de números. Abaixo você só acompanha o que já foi escolhido.</div>`}<div id="progress-wrap">${ProgressBlock()}</div></div>
 
       <section class="mt-5">
         <h2 class="headline text-3xl" style="color:${C.rustDark}">${closed?'NÚMEROS':'ESCOLHA SEUS NÚMEROS'}</h2>
@@ -420,11 +432,7 @@ function FormModal(){
         <label class="field-label">WhatsApp (com DDD) *</label><input id="f-zap" class="field-input" inputmode="tel" autocomplete="tel" value="${esc(f.whatsapp)}" placeholder="(82) 99999-9999" />
         <label class="field-label">E-mail (opcional)</label><input id="f-email" type="email" class="field-input" autocomplete="email" value="${esc(f.email)}" placeholder="voce@email.com" />
         <label class="field-label">Quem indicou você? *</label>
-        ${state.refInd
-          ? `<div class="field-input" style="background:${C.cream};font-weight:700;color:${C.rustDark}">🧑‍🤝‍🧑 ${esc(state.refInd)}</div><input type="hidden" id="f-ind" value="${esc(state.refInd)}" />`
-          : state.indicadores.filter(i=>i.ativo).length
-          ? `<select id="f-ind" class="field-input"><option value="">Selecione quem te indicou</option>${state.indicadores.filter(i=>i.ativo).map(i=>`<option value="${esc(i.nome)}" ${f.indicado===i.nome?'selected':''}>${esc(i.nome)}</option>`).join('')}</select>`
-          : `<div class="rounded-xl p-3 mb-3 text-xs font-semibold" style="background:#FDE8E0;color:${C.rust}">A lista de indicadores ainda não foi cadastrada. Fale com a organização.</div>`}
+        <div class="field-input" style="background:${C.cream};font-weight:700;color:${C.rustDark}">🧑‍🤝‍🧑 ${esc(state.refInd)}</div><input type="hidden" id="f-ind" value="${esc(state.refInd)}" />
         <label class="flex items-start gap-2 text-xs mb-4" style="color:#6B5E4A"><input id="f-lgpd" type="checkbox" ${f.lgpd?'checked':''} style="accent-color:${C.orange};width:18px;height:18px;margin-top:1px" />
           <span>Autorizo o uso dos meus dados <b>apenas</b> para controle da rifa e contato sobre o sorteio (LGPD).</span></label>
         <button id="submit-reserva" class="w-full rounded-2xl py-3.5 font-bold text-white header-gradient">Reservar meus números</button>
@@ -594,12 +602,12 @@ function AdminNumeros(){
   let g=''; for(let n=1;n<=TOTAL;n++){ const s=(state.numeros[n]||{}).status||'livre'; g+=`<button class="num adm ${s==='pago'?'pago':s==='reservado'?'res':''}" style="${s==='pago'?'text-decoration:none;color:#fff;cursor:pointer':s==='reservado'?'cursor:pointer':''}" data-adm-n="${n}">${pad2(n)}</button>`; }
   const d=state.numDetail, c=d? compraDoNumero(d):null;
   return `<p class="text-xs mb-2" style="color:#8A7A63">Toque em um número para ver quem comprou.</p><div class="grid grid-cols-5 sm:grid-cols-10 gap-2">${g}</div>
-  ${d?`<div class="rounded-2xl p-4 mt-4 bg-white" style="border:2px solid ${C.orange}"><p class="headline text-3xl" style="color:${C.rust}">Nº ${pad2(d)}</p>${c?`<p class="font-bold text-sm">${esc(c.nome_completo)} ${statusBadge(c.status)}</p><p class="text-xs" style="color:#8A7A63">${esc(c.codigo)} · ${fmtPhone(c.whatsapp)}</p><p class="text-xs font-bold" style="color:${C.rust}">Indicador: ${esc(c.indicado_por||'—')}</p>`:`<p class="text-sm" style="color:#2E7D4F;font-weight:600">Livre</p>`}</div>`:''}`;
+  ${d?`<div class="rounded-2xl p-4 mt-4 bg-white" style="border:2px solid ${C.orange}"><p class="headline text-3xl" style="color:${C.rust}">Nº ${pad2(d)}</p><p class="text-xs" style="color:#8A7A63">Faixa de: <b>${esc((ownerOf(d)||{}).nome||'nenhum vendedor')}</b></p>${c?`<p class="font-bold text-sm">${esc(c.nome_completo)} ${statusBadge(c.status)}</p><p class="text-xs" style="color:#8A7A63">${esc(c.codigo)} · ${fmtPhone(c.whatsapp)}</p><p class="text-xs font-bold" style="color:${C.rust}">Indicador: ${esc(c.indicado_por||'—')}</p>`:`<p class="text-sm" style="color:#2E7D4F;font-weight:600">Livre</p>`}</div>`:''}`;
 }
 
 function indStats(){
   const m={};
-  state.indicadores.forEach(i=>{ m[i.nome.trim().toLowerCase()]={ id:i.id, nome:i.nome, ativo:i.ativo, pessoas:new Set(), pagos:0, pend:0, vPago:0, vPend:0 }; });
+  state.indicadores.forEach(i=>{ m[i.nome.trim().toLowerCase()]={ id:i.id, nome:i.nome, ativo:i.ativo, inicio:i.inicio, fim:i.fim, pessoas:new Set(), pagos:0, pend:0, vPago:0, vPend:0 }; });
   state.compras.forEach(c=>{
     if(c.status==='cancelado') return;
     const nome=c.indicado_por||'(sem indicador)', k=nome.trim().toLowerCase();
@@ -609,22 +617,25 @@ function indStats(){
   });
   return Object.values(m).sort((a,b)=>b.pagos-a.pagos || a.nome.localeCompare(b.nome,'pt-BR'));
 }
+function vagasLivres(){ const t=state.config.numeros_por_vendedor||60; let v=0; for(let s=1;s+t-1<=TOTAL;s+=t){ if(!state.indicadores.some(i=>i.inicio && i.inicio<=s+t-1 && i.fim>=s)) v++; } return v; }
 function AdminIndicadores(){
   const list=indStats();
   return `
   <div class="bg-white rounded-3xl p-4" style="border:1px solid ${C.border}">
     <h3 class="headline text-2xl" style="color:${C.rust}">CADASTRAR INDICADORES</h3>
-    <p class="text-xs mb-2" style="color:#8A7A63">Quem vende/indica a rifa. Cada indicador ganha um <b>link próprio</b> (botão Copiar link): quem compra por ele já entra com o nome travado. Sem o link, esses nomes aparecem como opções. Digite um por linha (ou separados por vírgula) para cadastrar vários de uma vez.</p>
+    <p class="text-xs mb-2" style="color:#8A7A63">Quem vende a rifa. Cada vendedor recebe uma <b>faixa própria de números</b> e um <b>link próprio</b> (botão Copiar link). Quem compra pelo link só vê e só pode escolher os números daquele vendedor. Digite um por linha (ou separados por vírgula) para cadastrar vários de uma vez.</p>
     <textarea id="ind-new" rows="4" class="field-input" style="margin-bottom:8px" placeholder="Maria Silva&#10;João Souza&#10;Ana Paula"></textarea>
     <button id="add-ind" class="w-full rounded-2xl py-3 font-bold text-white header-gradient">Cadastrar indicadores</button>
   </div>
   <h3 class="headline text-2xl mt-5" style="color:${C.rustDark}">INDICADORES (${list.length})</h3>
+  <p class="text-[11px]" style="color:#8A7A63">Cada indicador recebe automaticamente ${state.config.numeros_por_vendedor||60} números. Vagas livres: <b>${vagasLivres()}</b> de ${Math.floor(TOTAL/(state.config.numeros_por_vendedor||60))}.</p>
   <p class="text-[11px]" style="color:#8A7A63">Ordenados por números pagos. Para o sorteio contam só os números <b>pagos</b>.</p>
   ${list.length? list.map(g=>`
     <div class="bg-white rounded-2xl p-3 mt-2" style="border:1px solid ${C.border};${g.ativo?'':'opacity:.7'}">
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0"><p class="font-bold text-sm truncate" style="color:${C.navy}">${esc(g.nome)}</p>
-          <p class="text-[11px]" style="color:#8A7A63">${g.pessoas.size} comprador(es) · ${g.pagos} pago(s) · ${g.pend} pendente(s)</p></div>
+          <p class="text-[11px]" style="color:#8A7A63">${g.inicio?`Números <b>${pad2(g.inicio)}–${pad2(g.fim)}</b> · `:'<b style="color:'+C.rust+'">sem faixa</b> · '}${g.pessoas.size} comprador(es) · ${g.pagos} pago(s) · ${g.pend} pendente(s)</p>
+          ${g.inicio?`<div class="mt-1 h-2 rounded-full overflow-hidden" style="background:${C.border};width:160px"><div class="h-full header-gradient" style="width:${Math.min(100,Math.round((g.pagos+g.pend)/(g.fim-g.inicio+1)*100))}%"></div></div><p class="text-[10px]" style="color:#8A7A63">${g.pagos+g.pend} de ${g.fim-g.inicio+1} (meta)</p>`:''}</div>
         <p class="headline text-2xl" style="color:${C.rust}">${brl(g.vPago)}</p>
       </div>
       ${g.id?`<div class="flex gap-2 mt-2">
@@ -638,12 +649,12 @@ async function addIndicadores(){
   const raw=document.getElementById('ind-new').value;
   const nomes=[...new Map(raw.split(/[\n,;]+/).map(x=>x.trim().replace(/\s+/g,' ')).filter(Boolean).map(n=>[n.toLowerCase(),n])).values()];
   if(!nomes.length) return toast('Digite pelo menos um nome.');
-  const ex=new Set(state.indicadores.map(i=>i.nome.trim().toLowerCase()));
-  const novos=nomes.filter(n=>!ex.has(n.toLowerCase()));
-  if(!novos.length) return toast('Esses nomes já estão cadastrados.');
-  const { error } = await sb.from('rifa_indicadores').insert(novos.map(nome=>({nome})));
+  const { data, error } = await sb.rpc('rifa_cadastrar_indicadores',{ p_nomes:nomes });
   if(error) return toast(errMsg(error));
-  toast(`${novos.length} indicador(es) cadastrado(s)!`, true); await loadPublic(false); render();
+  let m=`${data.criados} vendedor(es) cadastrado(s).`;
+  if((data.sem_vaga||[]).length) m+=` Sem faixa livre para: ${data.sem_vaga.join(', ')}.`;
+  if((data.duplicados||[]).length) m+=` Já existiam: ${data.duplicados.join(', ')}.`;
+  toast(m, !(data.sem_vaga||[]).length); await loadPublic(false); render();
 }
 async function toggleIndicador(id){
   const i=state.indicadores.find(x=>x.id===id); if(!i) return;
@@ -653,6 +664,7 @@ async function toggleIndicador(id){
 }
 async function excluirIndicador(id){
   const i=state.indicadores.find(x=>x.id===id); if(!i) return;
+  if(state.compras.some(c=>c.indicador_id===id && c.status!=='cancelado')) return toast('Este vendedor já tem vendas. Desative em vez de excluir.');
   if(!confirm(`Excluir "${i.nome}" da lista?\nAs compras já feitas continuam com esse nome registrado.`)) return;
   const { error } = await sb.from('rifa_indicadores').delete().eq('id',id);
   if(error) return toast(errMsg(error));
@@ -668,6 +680,7 @@ function AdminAjustes(){
       <div><label class="field-label">Prêmio (R$)</label><input id="aj-premio" class="field-input" inputmode="decimal" value="${c.premio}" /></div>
       <div><label class="field-label">Data do sorteio</label><input id="aj-data" type="date" class="field-input" value="${c.data_sorteio}" /></div>
       <div><label class="field-label">Reserva expira em (horas)</label><input id="aj-horas" class="field-input" inputmode="numeric" value="${c.horas_reserva}" /></div>
+      <div><label class="field-label">Números por vendedor</label><input id="aj-nvend" class="field-input" inputmode="numeric" value="${c.numeros_por_vendedor}" /></div>
     </div>
     <h3 class="headline text-2xl mt-2" style="color:${C.rust}">RECEBIMENTO PIX</h3>
     <label class="field-label">Chave Pix</label><input id="aj-pix" class="field-input" style="margin-bottom:2px" value="${esc(c.chave_pix)}" placeholder="CPF, CNPJ, e-mail, aleatória ou +5582999999999" />
