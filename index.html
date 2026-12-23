@@ -755,8 +755,7 @@ function bind(){
       state.authBusy=true; state.authError=''; render();
       try{
         if(state.authMode==='bootstrap'){
-          const { data:none } = await sb.rpc('no_admins_yet');
-          if(none===false) throw new Error('Já existe administrador. Use “Entrar”.');
+          throw new Error('O administrador já foi criado. Use “Entrar”.');
           const { data, error } = await sb.auth.signUp({ email, password:pass }); if(error) throw error;
           if(!data.session) throw new Error('Confirme o e-mail recebido e depois entre (ou desative “Confirm email” no Supabase Auth).');
           state.user=data.user;
