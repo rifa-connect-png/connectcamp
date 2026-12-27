@@ -293,16 +293,37 @@ function pdfRodape(doc){
     doc.text('Documento confidencial — contém dados pessoais. Uso exclusivo da organização.',14,H-8);
     doc.text(`Página ${p} de ${n}`,W-14,H-8,{align:'right'}); }
 }
-function exportPdfIndicador(id){
-  if(!(window.jspdf&&window.jspdf.jsPDF)) return toast('Biblioteca de PDF não carregou. Verifique a internet e recarregue a página.');
+function montarPdf(id){
+  if(!(window.jspdf&&window.jspdf.jsPDF)){ toast('Biblioteca de PDF não carregou. Verifique a internet e recarregue a página.'); return null; }
   const lista = id==='todos' ? state.indicadores.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')) : state.indicadores.filter(x=>x.id===id);
-  if(!lista.length) return toast('Nenhum indicador encontrado.');
+  if(!lista.length){ toast('Nenhum indicador encontrado.'); return null; }
   const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
   lista.forEach((i,k)=>pdfSecao(doc,i,k===0));
   pdfRodape(doc);
   const nome=id==='todos'?'todos-os-indicadores':slugify(lista[0].nome);
-  doc.save(`rifa-vendas-${nome}-${todayMaceio()}.pdf`);
-  toast('PDF gerado!', true);
+  return { doc, lista, arquivo:`rifa-vendas-${nome}-${todayMaceio()}.pdf` };
+}
+function exportPdfIndicador(id){
+  const r=montarPdf(id); if(!r) return;
+  r.doc.save(r.arquivo); toast('PDF gerado!', true);
+}
+async function enviarPdfWhats(id){
+  const r=montarPdf(id); if(!r) return;
+  const i=r.lista[0];
+  const msg=`Olá, ${i.nome}! Segue o seu relatório de vendas da rifa CONNECT CAMP 2027 (ADVEC Maceió), com quem comprou pelo seu link. Qualquer dúvida é só falar. 🙏`;
+  const blob=r.doc.output('blob'), file=new File([blob],r.arquivo,{type:'application/pdf'});
+  try{
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      await navigator.share({files:[file], text:msg, title:'Relatório de vendas — '+i.nome});
+      return toast('Escolha o WhatsApp e o contato de '+i.nome+' na tela de compartilhar.', true);
+    }
+  }catch(e){ if(e&&e.name==='AbortError') return; }
+  // Sem compartilhamento de arquivo (ex.: computador): baixa o PDF e abre o WhatsApp para anexar
+  r.doc.save(r.arquivo);
+  let num=''; try{ num=digits(prompt('PDF baixado. Para abrir a conversa direto, digite o WhatsApp de '+i.nome+' com DDD (ou deixe em branco):')||''); }catch(e){}
+  if(num && num.length<=11) num='55'+num;
+  window.open((num?'https://wa.me/'+num:'https://wa.me/')+'?text='+encodeURIComponent(msg),'_blank');
+  toast('PDF baixado. No WhatsApp, toque em anexar (📎) → Documento e escolha o arquivo.', true);
 }
 function exportExcel(){
   const cfg=state.config, cp=state.compras;
@@ -718,10 +739,10 @@ function AdminIndicadores(){
           ${g.inicio?`<div class="mt-1 h-2 rounded-full overflow-hidden" style="background:${C.border};width:160px"><div class="h-full header-gradient" style="width:${Math.min(100,Math.round((g.pagos+g.pend)/(g.fim-g.inicio+1)*100))}%"></div></div><p class="text-[10px]" style="color:#8A7A63">${g.pagos+g.pend} de ${g.fim-g.inicio+1} (meta)</p>`:''}</div>
         <p class="headline text-2xl" style="color:${C.rust}">${brl(g.vPago)}</p>
       </div>
-      ${g.id?`<div class="flex gap-2 mt-2">
+      ${g.id?`<div class="flex flex-wrap gap-2 mt-2">
         <button data-ind-toggle="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:${C.cream};color:${C.rustDark}">${g.ativo?'Desativar':'Ativar'}</button>
         <button data-ind-del="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:#FDE8E0;color:${C.rust}">Excluir</button>
-        <button data-ind-pdf="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:${C.rust}">PDF</button>
+        <button data-ind-pdf="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:${C.rust}">PDF</button><button data-ind-pdfwa="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:#25A244">PDF → WhatsApp</button>
         ${g.ativo?`<button data-ind-link="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:${C.orange}">Copiar link</button><button data-ind-wa="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:#25A244">WhatsApp</button>`:''}
         ${g.ativo?'':'<span class="text-[11px] self-center" style="color:#8A7A63">oculto para compradores</span>'}</div>`:'<p class="text-[11px] mt-1" style="color:#8A7A63">Não está na lista atual.</p>'}
     </div>`).join('') : `<p class="text-sm mt-3" style="color:#8A7A63">Nenhum indicador cadastrado. Cadastre acima para liberar as compras.</p>`}`;
@@ -852,6 +873,7 @@ function bind(){
     document.querySelectorAll('[data-ind-wa]').forEach(b=>b.onclick=()=>{ const i=state.indicadores.find(x=>x.id===b.dataset.indWa); if(i) window.open('https://wa.me/?text='+encodeURIComponent('Seu link da rifa CONNECT CAMP 2027 (já com o seu nome em "Quem indicou"): '+refLink(i.nome)),'_blank'); });
     document.querySelectorAll('[data-ind-del]').forEach(b=>b.onclick=()=>excluirIndicador(b.dataset.indDel));
     document.querySelectorAll('[data-ind-pdf]').forEach(b=>b.onclick=()=>exportPdfIndicador(b.dataset.indPdf)); on('pdf-all',()=>exportPdfIndicador('todos'));
+    document.querySelectorAll('[data-ind-pdfwa]').forEach(b=>b.onclick=()=>enviarPdfWhats(b.dataset.indPdfwa));
     const idf=$('ind-filter'); if(idf) idf.onchange=()=>{ state.indFilter=idf.value; render(); };
     const s=$('search'); if(s) s.oninput=()=>{ state.search=s.value; const l=$('compras-list'); l.innerHTML=comprasListHTML(); bindAdminList(); if(window.lucide) lucide.createIcons(); };
   }
