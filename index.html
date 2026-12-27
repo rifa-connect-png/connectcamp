@@ -14,6 +14,8 @@
 <script src="https://unpkg.com/lucide@latest"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Dancing+Script:wght@700&family=Poppins:wght@400;500;600;700;800&display=swap');
@@ -236,6 +238,71 @@ async function salvarAjustes(){
   const { error } = await sb.from('rifa_config').upsert(rows.map(([chave,valor])=>({chave,valor:String(valor)})));
   if(error) return toast(errMsg(error));
   toast('Ajustes salvos!', true); await loadPublic(false); render();
+}
+
+/* ---------- PDF: relatório de vendas por indicador ---------- */
+function comprasDoInd(i){
+  const nm=(i.nome||'').trim().toLowerCase();
+  return state.compras.filter(c=>c.status!=='cancelado' && (c.indicador_id===i.id || (c.indicado_por||'').trim().toLowerCase()===nm));
+}
+function pdfSecao(doc,i,primeira){
+  const RD=[74,25,12], RU=[140,47,20], OR=[214,90,28], CR=[241,225,166], PA=[251,247,239];
+  const cfg=state.config, W=doc.internal.pageSize.getWidth();
+  if(!primeira) doc.addPage();
+  const cp=comprasDoInd(i).slice().sort((a,b)=>(a.status===b.status?0:a.status==='pago'?-1:1)||a.nome_completo.localeCompare(b.nome_completo,'pt-BR'));
+  const pagos=cp.filter(c=>c.status==='pago'), pend=cp.filter(c=>c.status==='pendente');
+  const np=pagos.reduce((x,c)=>x+c.numeros.length,0), nq=pend.reduce((x,c)=>x+c.numeros.length,0);
+  const vp=pagos.reduce((x,c)=>x+Number(c.valor_total),0), vq=pend.reduce((x,c)=>x+Number(c.valor_total),0);
+  const meta=(i.fim||nPorVend())-(i.inicio||1)+1;
+  const nl=arr=>arr.slice().sort((a,b)=>a-b).map(pad2).join(', ');
+  doc.setFillColor(...RD); doc.rect(0,0,W,26,'F'); doc.setFillColor(...OR); doc.rect(0,26,W,2,'F');
+  doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('CONNECT CAMP 2027',14,12);
+  doc.setFontSize(9.5); doc.setFont('helvetica','normal'); doc.setTextColor(...CR); doc.text('Rifa ADVEC Maceió · Relatório de vendas por indicador',14,19);
+  doc.setFontSize(8.5); doc.text('Gerado em '+fmtDT(new Date().toISOString()),W-14,19,{align:'right'});
+  doc.setTextColor(...RD); doc.setFont('helvetica','bold'); doc.setFontSize(16); doc.text('Indicador: '+i.nome,14,38);
+  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(90,80,65);
+  doc.text(`Lista própria de números: ${pad2(i.inicio||1)} a ${pad2(i.fim||nPorVend())} · Sorteio: ${fmtDateBR(cfg.data_sorteio)} · ${brl(cfg.preco)} por número`,14,44);
+  const cards=[['Números pagos',`${np} de ${meta}`],['% da meta',Math.round(np/meta*100)+'%'],['Pendentes',String(nq)],['Valor pago',brl(vp)],['A receber',brl(vq)]];
+  const cw=(W-28-4*3)/5;
+  cards.forEach(([t,v],k)=>{ const x=14+k*(cw+3); doc.setFillColor(...PA); doc.setDrawColor(...CR); doc.roundedRect(x,49,cw,16,2,2,'FD');
+    doc.setFontSize(7.5); doc.setTextColor(110,95,75); doc.text(t.toUpperCase(),x+3,54.5);
+    doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(...RU); doc.text(v,x+3,61.5); doc.setFont('helvetica','normal'); });
+  doc.setFontSize(9); doc.setTextColor(...RD); doc.setFont('helvetica','bold'); doc.text('Quem comprou',14,73); doc.setFont('helvetica','normal');
+  const st={pago:'Pago',pendente:'Pendente'};
+  const body=cp.map(c=>[c.nome_completo,fmtPhone(c.whatsapp),nl(c.numeros),c.numeros.length,brl(c.valor_total),st[c.status]||c.status]);
+  if(!body.length) body.push([{content:'Nenhuma compra registrada para este indicador.',colSpan:6,styles:{halign:'center',textColor:[140,120,95]}}]);
+  doc.autoTable({
+    startY:76, head:[['Comprador','WhatsApp','Números','Qtde','Valor','Status']], body,
+    foot: cp.length?[[{content:'TOTAL (pagos + pendentes)',colSpan:3},String(np+nq),brl(vp+vq),'']]:undefined,
+    theme:'grid', margin:{left:14,right:14,bottom:16},
+    styles:{font:'helvetica',fontSize:8.5,cellPadding:2,lineColor:[230,215,185],lineWidth:.2,textColor:[20,20,28]},
+    headStyles:{fillColor:RU,textColor:255,fontStyle:'bold'}, footStyles:{fillColor:CR,textColor:RD,fontStyle:'bold'},
+    alternateRowStyles:{fillColor:PA},
+    columnStyles:{0:{cellWidth:46},1:{cellWidth:32},2:{cellWidth:'auto'},3:{cellWidth:12,halign:'center'},4:{cellWidth:24,halign:'right'},5:{cellWidth:20,halign:'center'}},
+    didParseCell:d=>{ if(d.section==='body' && d.column.index===5){ const t=String(d.cell.raw); if(t==='Pago'){ d.cell.styles.textColor=[24,120,60]; d.cell.styles.fontStyle='bold'; } else if(t==='Pendente'){ d.cell.styles.textColor=[190,90,10]; d.cell.styles.fontStyle='bold'; } } }
+  });
+  let y=doc.lastAutoTable.finalY+8;
+  if(y>262){ doc.addPage(); y=20; }
+  doc.setFontSize(8.5); doc.setTextColor(90,80,65);
+  const tx=doc.splitTextToSize('Números pagos: '+(np?nl(pagos.flatMap(c=>c.numeros)):'nenhum ainda')+'\nNúmeros pendentes (aguardando pagamento): '+(nq?nl(pend.flatMap(c=>c.numeros)):'nenhum'),W-28);
+  doc.text(tx,14,y);
+}
+function pdfRodape(doc){
+  const n=doc.internal.getNumberOfPages(), W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight();
+  for(let p=1;p<=n;p++){ doc.setPage(p); doc.setFontSize(7.5); doc.setTextColor(140,120,95);
+    doc.text('Documento confidencial — contém dados pessoais. Uso exclusivo da organização.',14,H-8);
+    doc.text(`Página ${p} de ${n}`,W-14,H-8,{align:'right'}); }
+}
+function exportPdfIndicador(id){
+  if(!(window.jspdf&&window.jspdf.jsPDF)) return toast('Biblioteca de PDF não carregou. Verifique a internet e recarregue a página.');
+  const lista = id==='todos' ? state.indicadores.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')) : state.indicadores.filter(x=>x.id===id);
+  if(!lista.length) return toast('Nenhum indicador encontrado.');
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
+  lista.forEach((i,k)=>pdfSecao(doc,i,k===0));
+  pdfRodape(doc);
+  const nome=id==='todos'?'todos-os-indicadores':slugify(lista[0].nome);
+  doc.save(`rifa-vendas-${nome}-${todayMaceio()}.pdf`);
+  toast('PDF gerado!', true);
 }
 function exportExcel(){
   const cfg=state.config, cp=state.compras;
@@ -642,6 +709,7 @@ function AdminIndicadores(){
   <h3 class="headline text-2xl mt-5" style="color:${C.rustDark}">INDICADORES (${list.length})</h3>
   <p class="text-[11px]" style="color:#8A7A63">Cada vendedor tem a sua própria lista de números, de 01 a ${nPorVend()}.</p>
   <p class="text-[11px]" style="color:#8A7A63">Ordenados por números pagos. Para o sorteio contam só os números <b>pagos</b>.</p>
+  ${list.some(g=>g.id)?`<button id="pdf-all" class="w-full mt-2 rounded-2xl py-2.5 font-bold text-sm flex items-center justify-center gap-2" style="background:${C.cream};color:${C.rustDark}"><i data-lucide="file-text" width="16" height="16"></i> PDF de todos os indicadores (1 página por vendedor)</button>`:''}
   ${list.length? list.map(g=>`
     <div class="bg-white rounded-2xl p-3 mt-2" style="border:1px solid ${C.border};${g.ativo?'':'opacity:.7'}">
       <div class="flex items-start justify-between gap-2">
@@ -653,6 +721,7 @@ function AdminIndicadores(){
       ${g.id?`<div class="flex gap-2 mt-2">
         <button data-ind-toggle="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:${C.cream};color:${C.rustDark}">${g.ativo?'Desativar':'Ativar'}</button>
         <button data-ind-del="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold" style="background:#FDE8E0;color:${C.rust}">Excluir</button>
+        <button data-ind-pdf="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:${C.rust}">PDF</button>
         ${g.ativo?`<button data-ind-link="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:${C.orange}">Copiar link</button><button data-ind-wa="${g.id}" class="rounded-xl py-1.5 px-3 text-xs font-bold text-white" style="background:#25A244">WhatsApp</button>`:''}
         ${g.ativo?'':'<span class="text-[11px] self-center" style="color:#8A7A63">oculto para compradores</span>'}</div>`:'<p class="text-[11px] mt-1" style="color:#8A7A63">Não está na lista atual.</p>'}
     </div>`).join('') : `<p class="text-sm mt-3" style="color:#8A7A63">Nenhum indicador cadastrado. Cadastre acima para liberar as compras.</p>`}`;
@@ -782,6 +851,7 @@ function bind(){
     document.querySelectorAll('[data-ind-link]').forEach(b=>b.onclick=()=>{ const i=state.indicadores.find(x=>x.id===b.dataset.indLink); if(i) copy(refLink(i.nome),'Link de '+i.nome); });
     document.querySelectorAll('[data-ind-wa]').forEach(b=>b.onclick=()=>{ const i=state.indicadores.find(x=>x.id===b.dataset.indWa); if(i) window.open('https://wa.me/?text='+encodeURIComponent('Seu link da rifa CONNECT CAMP 2027 (já com o seu nome em "Quem indicou"): '+refLink(i.nome)),'_blank'); });
     document.querySelectorAll('[data-ind-del]').forEach(b=>b.onclick=()=>excluirIndicador(b.dataset.indDel));
+    document.querySelectorAll('[data-ind-pdf]').forEach(b=>b.onclick=()=>exportPdfIndicador(b.dataset.indPdf)); on('pdf-all',()=>exportPdfIndicador('todos'));
     const idf=$('ind-filter'); if(idf) idf.onchange=()=>{ state.indFilter=idf.value; render(); };
     const s=$('search'); if(s) s.oninput=()=>{ state.search=s.value; const l=$('compras-list'); l.innerHTML=comprasListHTML(); bindAdminList(); if(window.lucide) lucide.createIcons(); };
   }
